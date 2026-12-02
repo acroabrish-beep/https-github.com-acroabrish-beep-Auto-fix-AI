@@ -1,11 +1,20 @@
-<div align="center">
+# AutoFix AI
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+AI-powered automotive education and intelligent vehicle diagnostics platform built with React, TypeScript, Vite, and Tailwind CSS.
 
-  <h1>Built with AI Studio</h2>
+## Features
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+- **Landing & Multilingual Support**: Full support for English (`en`), Amharic (`am`), Afaan Oromo (`om`), and Sidama (`sid`).
+- **Authentication & Role-Based Dashboards**: Student, Instructor, TVET School Admin, Department Admin, Garage Admin, Mechanic, and Global Admin workspaces.
+- **Learning Academy & Virtual Lab**: Interactive automotive modules, simulated OBD-II and multimeter lab exercises (`LabEngine` and `VirtualLab`), and Amharic AI Tutor panel.
+- **AI Diagnostics & Repair Library**: Symptom-based diagnostic analysis, diagnostic history, step-by-step repair guides, and vehicle maintenance tracking.
+- **Persistence**: Supports Appwrite backend when `VITE_APPWRITE_*` environment variables are configured, with automatic `localStorage` persistence and local AI/diagnostic fallbacks for standalone browser sessions.
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+## Getting Started
 
-</div>
+```bash
+npm install
+npm run dev
+```
+
+The development server runs on `http://0.0.0.0:3000`.

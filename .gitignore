@@ -1,0 +1,70 @@
+# Miscellaneous
+*.class
+*.log
+*.pyc
+*.swp
+.DS_Store
+.atom/
+.build/
+.buildlog/
+.history
+.svn/
+.swiftpm/
+migrate_working_dir/
+
+# IntelliJ related
+*.iml
+*.ipr
+*.iws
+.idea/
+
+# The .vscode folder contains launch configuration and tasks you configure in
+# VS Code which you may wish to be included in version control, so this line
+# is commented out by default.
+#.vscode/
+
+# Environment variables - never commit these
+.env
+.env.local
+.env.*.local
+
+# Flutter/Dart/Pub related
+**/doc/api/
+**/ios/Flutter/.last_build_id
+.dart_tool/
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+/build/
+/coverage/
+
+# Symbolication related
+app.*.symbols
+
+# Obfuscation related
+app.*.map.json
+
+# Android Studio will place build artifacts here
+/android/app/debug
+/android/app/profile
+/android/app/release
+
+# Node.js dependencies and build output
+node_modules/
+dist/
+
+node_modules/
+web-app/node_modules/
+dist/
+web-app/dist/
+.env
+web-app/.env
+
+# local junk
+*.storage.zip
+*.bak
+tsc-after.txt
+tsc-baseline.txt
+temp_sdk_check.js
+functions/diagnostic-ai/replace.js
+rcautofix_ai*

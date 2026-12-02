@@ -1,0 +1,6 @@
+{
+  "name": "AutoFix AI",
+  "description": "AI-powered automotive education and intelligent vehicle diagnostics platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
