@@ -1,5 +1,11 @@
-import { client, isAppwriteConfigured } from '../../lib/appwrite';
+import {
+  client,
+  isAppwriteConfigured,
+  isLocalFallbackActive,
+  activateLocalFallback,
+} from '../../lib/appwrite';
 import { runLocalAdminAction } from '../../lib/localStore';
+import { isNetworkError } from '../../lib/isNetworkError';
 import { workflowRealtime } from '../realtime/workflowRealtime';
 import { Functions } from 'appwrite';
 
@@ -121,7 +127,7 @@ function classifyError(error: any, statusCode?: number): { message: string; stat
   const code = error?.code ?? error?.status ?? statusCode ?? 0;
   // Log real details for operators; never surface them to users.
   // eslint-disable-next-line no-console
-  console.error('[adminActions] execution error', { code, status: statusCode, message: rawMessage });
+  console.warn('[adminActions] execution warning', { code, status: statusCode, message: rawMessage });
 
   const msg = rawMessage.toLowerCase();
   if (code === 401 || /unauthorized|authentication required|not allowed/.test(msg)) {
@@ -144,7 +150,7 @@ export async function runAdminAction<T = unknown>(
   payload: Record<string, any> = {}
 ): Promise<T> {
   const functionId = getServerFunctionId();
-  if (!isAppwriteConfigured || !functionId) {
+  if (!isAppwriteConfigured || isLocalFallbackActive() || !functionId) {
     const localResult = await runLocalAdminAction<T>(action, payload);
     emitAdminWorkflowEvent(action, payload, localResult);
     return localResult;
@@ -157,6 +163,12 @@ export async function runAdminAction<T = unknown>(
       JSON.stringify({ action, payload })
     );
   } catch (error: any) {
+    if (isNetworkError(error)) {
+      activateLocalFallback();
+      const localResult = await runLocalAdminAction<T>(action, payload);
+      emitAdminWorkflowEvent(action, payload, localResult);
+      return localResult;
+    }
     const { message } = classifyError(error);
     throw new Error(message);
   }

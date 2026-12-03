@@ -947,10 +947,143 @@ export function runLocalDiagnostic(request: DiagnosticRequest): DiagnosticRespon
   };
 }
 
-export function runLocalChatReply(message: string, systemPrompt?: string): string {
+export interface LocalChatOptions {
+  language?: string;
+  mode?: string;
+  uploadedMaterial?: {
+    id?: string;
+    title: string;
+    courseId?: string;
+    workshopTaskId?: string;
+    extractedText: string;
+  } | null;
+  strictDocumentOnly?: boolean;
+}
+
+const DOC_STOPWORDS = new Set([
+  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'what', 'when', 'where', 'which', 'how',
+  'why', 'who', 'can', 'could', 'would', 'should', 'explain', 'summarize', 'summary', 'quiz',
+  'guide', 'workshop', 'practice', 'course', 'file', 'document', 'pdf', 'please', 'about', 'into',
+  'your', 'you', 'are', 'have', 'has', 'does', 'did', 'strictly', 'only', 'amharic', 'english',
+  'teach', 'learn', 'study', 'help', 'tell', 'give', 'step', 'steps',
+]);
+
+function buildUploadedDocumentReply(
+  message: string,
+  docTitle: string,
+  docText: string,
+  wantsAmharic: boolean,
+  mode?: string,
+  strictDocumentOnly = true,
+  workshopTaskId?: string
+): string {
+  const cleanLines = docText
+    .split(/\r?\n|(?<=[.!?])\s+/)
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .filter((line) => line.length >= 12);
+
+  const queryTerms = message
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !DOC_STOPWORDS.has(w));
+
+  const isGeneralOverview =
+    queryTerms.length === 0 ||
+    /explain|summarize|summary|quiz|practice|workshop|overview|study|lesson|teach|አጠቃላይ|ማብራሪያ|ፈተና|ተግባር/i.test(
+      message
+    );
+
+  const scored = cleanLines.map((line, idx) => {
+    const lower = line.toLowerCase();
+    let score = 0;
+    for (const term of queryTerms) {
+      if (lower.includes(term)) score += 3;
+    }
+    return { line, idx, score };
+  });
+
+  const matched = scored
+    .filter((item) => item.score > 0)
+    .sort((a, b) => b.score - a.score || a.idx - b.idx)
+    .slice(0, 5);
+
+  const fallbackPoints = cleanLines.slice(0, 5).map((line, idx) => ({ line, idx, score: 1 }));
+  const hasSpecificUnmatchedQuery = strictDocumentOnly && !isGeneralOverview && queryTerms.length > 0 && matched.length === 0;
+
+  if (hasSpecificUnmatchedQuery) {
+    const previewLines = fallbackPoints.map((p, i) => `${i + 1}. "${p.line.slice(0, 140)}"`).join('\n');
+    if (wantsAmharic) {
+      return (
+        `በተጫነው የትምህርት ሰነድ ("${docTitle}") ውስጥ የጠየቁት ርዕስ (${queryTerms.join(', ')}) በቀጥታ አልተገኘም።\n` +
+        'AI Tutor በጥብቅ ከተጫነው የአስተማሪ ፋይል ብቻ እንዲያስተምር ተዋቅሯል።\n\n' +
+        'በዚህ ሰነድ ውስጥ የተካተቱ ዋና ነጥቦች፦\n' +
+        (previewLines || '1. የኮርሱ ዝርዝር መመሪያ') +
+        '\n\nከላይ ካሉት ነጥቦች አንዱን ይጠይቁኝ ወይም ወደ 3D Workshop ገብተው ይለማመዱ።'
+      );
+    }
+    return (
+      `I could not find "${queryTerms.join(', ')}" inside the uploaded course file ("${docTitle}"). Because Strict Course File Mode is active, I only teach from this uploaded document.\n\n` +
+      'Topics covered in this uploaded file:\n' +
+      (previewLines || '1. General course overview') +
+      '\n\nAsk me about one of the points above or open this course in the 3D Workshop.'
+    );
+  }
+
+  const chosen = matched.length > 0 ? matched : fallbackPoints;
+  const bullets = chosen
+    .map((item, idx) => `${idx + 1}. ${item.line.slice(0, 220)}`)
+    .join('\n');
+
+  if (mode === 'quiz') {
+    const firstFact = chosen[0]?.line || docTitle;
+    if (wantsAmharic) {
+      return (
+        `ከ"${docTitle}" የተዘጋጀ የፈተና ጥያቄ (በአማርኛ)፦\n` +
+        `በዚህ ሰነድ መሠረት: "${firstFact.slice(0, 160)}"\n\n` +
+        'ጥያቄ፦ ከላይ በተጠቀሰው የአስተማሪው መመሪያ መሠረት ዋናው የደህንነት ወይም የቴክኒክ እርምጃ ምንድነው? መልስዎን በአማርኛ ወይም በእንግሊዝኛ ይጻፉ።'
+      );
+    }
+    return (
+      `Knowledge Check Strictly From "${docTitle}":\n` +
+      `Based on this excerpt: "${firstFact.slice(0, 160)}"\n\n` +
+      'Question: What key inspection step, tolerance, or safety precaution is required before proceeding? Reply with your answer!'
+    );
+  }
+
+  if (wantsAmharic) {
+    const amharicNote = workshopTaskId
+      ? `3D Workshop ተግባር (${workshopTaskId}) ተገናኝቷል — በ3D መኪናው ላይ እነዚህን እርምጃዎች ደረጃ በደረጃ ይለማመዱ።`
+      : 'በ3D Workshop ውስጥ ተዛማጅ ክፍሎችን (Engine, Battery, Sensors, Brakes) በመምረጥ መመሪያውን በተግባር ይፈትሹ።';
+
+    return (
+      `በአስተማሪው የተጫነ የትምህርት ሰነድ መሠረት — "${docTitle}" (የአማርኛ ማብራሪያ)፦\n` +
+      'ከእንግሊዝኛው የኮርስ ፋይል የተወሰዱ ዋና ነጥቦችና ትርጉም፦\n' +
+      `${bullets}\n\n` +
+      `• **የአማርኛ ማጠቃለያ መመሪያ**፦ ከላይ የተዘረዘሩት የአስተማሪው ሰነድ ህጎች፣ የመለኪያ ቁጥሮች (Specs) እና የደህንነት ቅደም ተከተሎች ናቸው። እያንዳንዱን እርምጃ ከመፈጸምዎ በፊት የባትሪ Negative (-) እና የደህንነት ህግጋትን ያረጋግጡ።\n` +
+      `• **የተግባር ስልጠና**፦ ${amharicNote}`
+    );
+  }
+
+  return (
+    `Guided Lesson Strictly From Uploaded Course File ("${docTitle}"):\n` +
+    `${bullets}\n\n` +
+    (workshopTaskId
+      ? `Next Workshop Action: Practice these documented steps directly in linked 3D exercise "${workshopTaskId}".`
+      : 'Next Step: Ask a follow-up question from this file or open the 3D Workshop to practice these steps hands-on.')
+  );
+}
+
+export function runLocalChatReply(
+  message: string,
+  systemPrompt?: string,
+  options?: LocalChatOptions
+): string {
   const combined = `${message}\n${systemPrompt || ''}`.toLowerCase();
   const wantsAmharic =
-    (systemPrompt && /amharic|አማርኛ/i.test(systemPrompt)) || /[\u1200-\u137F]/.test(message);
+    options?.language === 'am' ||
+    (systemPrompt && /amharic|አማርኛ/i.test(systemPrompt)) ||
+    /[\u1200-\u137F]/.test(message);
 
   // Extract selected component, measurement, mechanical, mistake, and live circuit state if passed in systemPrompt
   const compMatch = systemPrompt?.match(/Selected 3D Component:\s*([^\n(]+)/i);
@@ -963,6 +1096,22 @@ export function runLocalChatReply(message: string, systemPrompt?: string): strin
   const liveMech = mechMatch ? mechMatch[1].trim() : '';
   const mistakeMatch = systemPrompt?.match(/Recent Mistake:\s*([^\n]+)/i);
   const recentMistake = mistakeMatch ? mistakeMatch[1].trim() : '';
+
+  if (options?.uploadedMaterial?.extractedText?.trim()) {
+    const docReply = buildUploadedDocumentReply(
+      message,
+      options.uploadedMaterial.title,
+      options.uploadedMaterial.extractedText,
+      wantsAmharic,
+      options.mode,
+      options.strictDocumentOnly !== false,
+      options.uploadedMaterial.workshopTaskId
+    );
+    const liveSuffix: string[] = [];
+    if (selectedName) liveSuffix.push(wantsAmharic ? `የተመረጠ የ3D ክፍል፦ ${selectedName}` : `Selected 3D part: ${selectedName}`);
+    if (latestMeas) liveSuffix.push(wantsAmharic ? `የመጨረሻ መለኪያ፦ ${latestMeas}` : `Latest reading: ${latestMeas}`);
+    return liveSuffix.length > 0 ? `${docReply}\n\n${liveSuffix.join(' | ')}` : docReply;
+  }
 
   if (wantsAmharic) {
     if (recentMistake && /mistake|why|ስህተት|ምክንያት|ያለፈውን/.test(message.toLowerCase())) {
@@ -1349,6 +1498,14 @@ export async function runLocalAdminAction<T = unknown>(
         courseId: String(payload.courseId || ''),
         institutionId: caller?.institutionId || 'school-demo-tvet',
         instructorId: sessionUserId || '',
+        ...(typeof payload.extractedText === 'string' && payload.extractedText
+          ? { extractedText: payload.extractedText.slice(0, 40000) }
+          : {}),
+        ...(typeof payload.fileName === 'string' && payload.fileName ? { fileName: payload.fileName } : {}),
+        ...(typeof payload.mimeType === 'string' && payload.mimeType ? { mimeType: payload.mimeType } : {}),
+        ...(typeof payload.workshopTaskId === 'string' && payload.workshopTaskId
+          ? { workshopTaskId: payload.workshopTaskId }
+          : {}),
       });
       state.collections.course_materials.unshift(doc);
       writeState(state);
@@ -1363,6 +1520,8 @@ export async function runLocalAdminAction<T = unknown>(
         ...(payload.title ? { title: payload.title } : {}),
         ...(payload.description ? { description: payload.description } : {}),
         ...(payload.courseId ? { courseId: payload.courseId } : {}),
+        ...(typeof payload.extractedText === 'string' ? { extractedText: payload.extractedText.slice(0, 40000) } : {}),
+        ...(typeof payload.workshopTaskId === 'string' ? { workshopTaskId: payload.workshopTaskId } : {}),
         $updatedAt: nowIso(),
       };
       writeState(state);

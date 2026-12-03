@@ -18,7 +18,7 @@ export const profilesService = {
       );
       return profiles.length > 0 ? profiles[0] : null;
     } catch (error) {
-      console.error('Error fetching profile:', error);
+      console.warn('Profile fetch fallback:', error);
       return null;
     }
   },

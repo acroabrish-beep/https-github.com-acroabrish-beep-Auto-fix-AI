@@ -239,6 +239,10 @@ export interface CourseMaterial extends Models.Document {
   courseId: string;
   institutionId: string;
   instructorId: string;
+  extractedText?: string;
+  fileName?: string;
+  mimeType?: string;
+  workshopTaskId?: string;
 }
 
 export interface Submission extends Models.Document {

@@ -19,6 +19,7 @@ import {
   buildEngineCutawayAndPlumbing,
   buildRealisticWheelAssembly,
   buildSculptedExteriorTrim,
+  createSculptedDoorGeometry,
   createSculptedHoodGeometry,
 } from './realisticCarBuilder';
 import { Multimeter3D } from './multimeter3d';
@@ -632,9 +633,17 @@ export class CarWorkshopScene {
     this.drlMats.push(...sculptedExterior.drlMats);
     this.taillightMats.push(...sculptedExterior.taillightMats);
 
-    // Front Windshield & Rear Fastback Glass with dark frit frame
+    // Front Windshield & Rear Fastback Glass with dark ceramic frit border & wiper blades
+    const windshieldFrit = new THREE.Mesh(
+      new THREE.BoxGeometry(1.48, 0.73, 0.025),
+      this.materials.ceramicFrit
+    );
+    windshieldFrit.position.set(0, 1.15, 0.6);
+    windshieldFrit.rotation.x = -0.86;
+    this.vehicleGroup.add(windshieldFrit);
+
     const windshield = new THREE.Mesh(
-      new THREE.BoxGeometry(1.42, 0.68, 0.035),
+      new THREE.BoxGeometry(1.38, 0.64, 0.038),
       this.materials.windowGlass
     );
     windshield.position.set(0, 1.15, 0.61);
@@ -642,14 +651,50 @@ export class CarWorkshopScene {
     windshield.renderOrder = 3;
     this.vehicleGroup.add(windshield);
 
+    [-0.3, 0.28].forEach((wx) => {
+      const wiper = new THREE.Mesh(
+        new THREE.BoxGeometry(0.46, 0.015, 0.018),
+        this.materials.darkTrim
+      );
+      wiper.position.set(wx, 0.94, 0.85);
+      wiper.rotation.y = 0.06;
+      wiper.rotation.z = 0.08;
+      this.vehicleGroup.add(wiper);
+    });
+
+    const rearFrit = new THREE.Mesh(
+      new THREE.BoxGeometry(1.48, 0.72, 0.025),
+      this.materials.ceramicFrit
+    );
+    rearFrit.position.set(0, 1.16, -1.03);
+    rearFrit.rotation.x = 0.88;
+    this.vehicleGroup.add(rearFrit);
+
     const rearGlass = new THREE.Mesh(
-      new THREE.BoxGeometry(1.42, 0.68, 0.035),
+      new THREE.BoxGeometry(1.38, 0.64, 0.038),
       this.materials.windowGlass
     );
     rearGlass.position.set(0, 1.16, -1.04);
     rearGlass.rotation.x = 0.88;
     rearGlass.renderOrder = 3;
     this.vehicleGroup.add(rearGlass);
+
+    // High-mount 3rd LED brake bar inside rear window top edge
+    const thirdBrake = new THREE.Mesh(
+      new THREE.BoxGeometry(0.32, 0.02, 0.025),
+      this.materials.taillightGlow
+    );
+    thirdBrake.position.set(0, 1.36, -0.84);
+    this.vehicleGroup.add(thirdBrake);
+
+    // Engine bay aluminum strut tower brace bar (behind engine, leaves top clear for tool clicks)
+    const strutBar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.016, 0.016, 1.24, 12),
+      this.materials.brushedAluminum
+    );
+    strutBar.rotation.z = Math.PI / 2;
+    strutBar.position.set(0, 0.91, 0.86);
+    this.vehicleGroup.add(strutBar);
 
     // 2. Sculpted Articulated Hood (Bonnet) + Under-Hood Pad + Latch
     this.hoodPivot.position.set(0, 0.94, 0.72);
@@ -681,26 +726,29 @@ export class CarWorkshopScene {
     this.vehicleGroup.add(this.hoodPivot);
 
     // 3. Sculpted Articulated Doors (FL & FR) with Aero Side Mirrors & Door Cards
+    const sculptedDoorGeo = createSculptedDoorGeometry();
     const buildDoor = (isLeft: boolean) => {
       const sign = isLeft ? -1 : 1;
       const pivot = isLeft ? this.doorFLPivot : this.doorFRPivot;
-      pivot.position.set(sign * 0.85, 0.65, 0.62);
+      pivot.position.set(sign * 0.84, 0.65, 0.62);
 
       const doorGroup = new THREE.Group();
-      const lowerSkin = new THREE.Mesh(
-        new THREE.BoxGeometry(0.085, 0.6, 1.18),
-        this.materials.carPaint
-      );
-      lowerSkin.position.set(0, 0, -0.59);
+      const lowerSkin = new THREE.Mesh(sculptedDoorGeo, this.materials.carPaint);
+      if (!isLeft) {
+        lowerSkin.scale.x = 1;
+      } else {
+        lowerSkin.rotation.y = Math.PI;
+        lowerSkin.position.z = -1.18;
+      }
       this.bodyShellMeshes.push(lowerSkin);
       doorGroup.add(lowerSkin);
 
       // Sculpted lower gloss belt molding + interior cabin door card
       const beltMolding = new THREE.Mesh(
-        new THREE.BoxGeometry(0.095, 0.045, 1.18),
+        new THREE.BoxGeometry(0.085, 0.042, 1.18),
         this.materials.glossTrim
       );
-      beltMolding.position.set(sign * 0.005, 0.28, -0.59);
+      beltMolding.position.set(sign * 0.008, 0.285, -0.59);
       doorGroup.add(beltMolding);
 
       const innerCard = new THREE.Mesh(
@@ -709,6 +757,15 @@ export class CarWorkshopScene {
       );
       innerCard.position.set(-sign * 0.04, 0, -0.59);
       doorGroup.add(innerCard);
+
+      // Upper door window frame trim + glass pane
+      const doorRearFrame = new THREE.Mesh(
+        new THREE.BoxGeometry(0.035, 0.46, 0.055),
+        this.materials.glossTrim
+      );
+      doorRearFrame.position.set(-sign * 0.015, 0.5, -1.12);
+      doorRearFrame.rotation.z = sign * 0.08;
+      doorGroup.add(doorRearFrame);
 
       const windowPane = new THREE.Mesh(
         new THREE.BoxGeometry(0.025, 0.43, 0.98),
@@ -743,10 +800,10 @@ export class CarWorkshopScene {
       doorGroup.add(mirrorSignal);
 
       const handle = new THREE.Mesh(
-        new THREE.BoxGeometry(0.045, 0.042, 0.17),
+        new THREE.BoxGeometry(0.045, 0.038, 0.17),
         this.materials.chrome
       );
-      handle.position.set(sign * 0.045, 0.16, -0.96);
+      handle.position.set(sign * 0.055, 0.16, -0.96);
       doorGroup.add(handle);
 
       this.registerComponent(isLeft ? 'door_fl' : 'door_fr', doorGroup);
@@ -793,22 +850,34 @@ export class CarWorkshopScene {
   }
 
   private buildInterior() {
-    // Sport Bucket Seats with Bolsters & Headrests
+    // Sport Bucket Seats with Side Bolsters & Headrests
     [-0.38, 0.38].forEach((sx) => {
       const cushion = new THREE.Mesh(
-        new THREE.BoxGeometry(0.46, 0.13, 0.5),
+        new THREE.BoxGeometry(0.42, 0.12, 0.48),
         this.materials.cabinLeather
       );
       cushion.position.set(sx, 0.48, -0.02);
       this.vehicleGroup.add(cushion);
 
       const backrest = new THREE.Mesh(
-        new THREE.BoxGeometry(0.44, 0.58, 0.13),
+        new THREE.BoxGeometry(0.4, 0.56, 0.12),
         this.materials.cabinLeather
       );
       backrest.position.set(sx, 0.8, -0.25);
       backrest.rotation.x = -0.18;
       this.vehicleGroup.add(backrest);
+
+      // Angled seat side bolsters
+      [-0.2, 0.2].forEach((bx) => {
+        const bolster = new THREE.Mesh(
+          new THREE.BoxGeometry(0.07, 0.48, 0.15),
+          this.materials.cabinLeather
+        );
+        bolster.position.set(sx + bx, 0.78, -0.21);
+        bolster.rotation.x = -0.18;
+        bolster.rotation.z = bx < 0 ? -0.16 : 0.16;
+        this.vehicleGroup.add(bolster);
+      });
 
       const headrest = new THREE.Mesh(
         new THREE.BoxGeometry(0.22, 0.18, 0.09),
@@ -846,7 +915,7 @@ export class CarWorkshopScene {
     rearBench.position.set(0, 0.5, -0.78);
     this.vehicleGroup.add(rearBench);
 
-    // Dashboard & Illuminated Digital/Analog Instrument Cluster
+    // Dashboard & Illuminated Digital/Analog Instrument Cluster + Infotainment Screen
     const dashGroup = new THREE.Group();
     dashGroup.position.set(0, 0.83, 0.52);
     const dashBeam = new THREE.Mesh(
@@ -854,6 +923,13 @@ export class CarWorkshopScene {
       this.materials.dashboardMatte
     );
     dashGroup.add(dashBeam);
+
+    const centerScreen = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.14, 0.02),
+      this.materials.dashClusterMat
+    );
+    centerScreen.position.set(0, 0.13, -0.15);
+    dashGroup.add(centerScreen);
 
     const clusterScreen = new THREE.Mesh(
       new THREE.PlaneGeometry(0.36, 0.135),
@@ -879,6 +955,22 @@ export class CarWorkshopScene {
     steeringRim.position.set(-0.38, 0.03, -0.28);
     steeringRim.rotation.x = 0.32;
     dashGroup.add(steeringRim);
+
+    // 3 metallic spokes inside steering wheel
+    [0, Math.PI, -Math.PI / 2].forEach((spAngle) => {
+      const spoke = new THREE.Mesh(
+        new THREE.BoxGeometry(0.12, 0.022, 0.016),
+        this.materials.brushedAluminum
+      );
+      spoke.position.set(
+        -0.38 + Math.cos(spAngle) * 0.08,
+        0.03 + Math.sin(spAngle) * 0.08,
+        -0.28
+      );
+      spoke.rotation.x = 0.32;
+      spoke.rotation.z = spAngle;
+      dashGroup.add(spoke);
+    });
 
     const airbagHub = new THREE.Mesh(
       new THREE.CylinderGeometry(0.052, 0.052, 0.04, 16),

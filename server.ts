@@ -1,9 +1,10 @@
 import express from 'express';
 import http from 'node:http';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
-import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = 3000;
@@ -113,7 +114,6 @@ function eventMatchesScope(event: ServerWorkflowEvent, scope: ClientScope): bool
     return event.collection !== 'service_requests';
   }
 
-  // Vehicle owner / standard user sees service request updates or their own events
   return !event.targetUserId || event.targetUserId === scope.userId;
 }
 
@@ -130,10 +130,172 @@ function getGeminiClient(): GoogleGenAI | null {
   });
 }
 
+function decodePdfLiteralString(raw: string): string {
+  let out = '';
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch !== '\\') {
+      out += ch;
+      continue;
+    }
+    const next = raw[++i];
+    if (next === undefined) break;
+    if (next === 'n') out += '\n';
+    else if (next === 'r') out += '\r';
+    else if (next === 't') out += '\t';
+    else if (next === 'b') out += '\b';
+    else if (next === 'f') out += '\f';
+    else if (next === '(' || next === ')' || next === '\\') out += next;
+    else if (/[0-7]/.test(next)) {
+      let oct = next;
+      if (i + 1 < raw.length && /[0-7]/.test(raw[i + 1])) oct += raw[++i];
+      if (i + 1 < raw.length && /[0-7]/.test(raw[i + 1])) oct += raw[++i];
+      const code = parseInt(oct, 8);
+      if (code >= 32) out += String.fromCharCode(code);
+    } else {
+      out += next;
+    }
+  }
+  return out;
+}
+
+function extractTextFromPdfContentStream(content: string): string {
+  const chunks: string[] = [];
+  const btBlocks = content.match(/BT[\s\S]*?ET/g) || [];
+  const targets = btBlocks.length > 0 ? btBlocks : [content];
+
+  for (const block of targets) {
+    // Match TJ array operators and single Tj / ' / " literal strings
+    const literals = block.match(/\((?:\\.|[^\\()])*\)/g) || [];
+    const lineParts: string[] = [];
+    for (const lit of literals) {
+      const inner = lit.slice(1, -1);
+      const decoded = decodePdfLiteralString(inner)
+        .replace(/[^\x09\x0A\x0D\x20-\x7E\u1200-\u137F]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (decoded.length > 0) {
+        lineParts.push(decoded);
+      }
+    }
+    if (lineParts.length > 0) {
+      chunks.push(lineParts.join(' '));
+    }
+  }
+
+  return chunks.join('\n').trim();
+}
+
+function extractTextFromPdfBuffer(buffer: Buffer): string {
+  const rawLatin1 = buffer.toString('latin1');
+  const extractedSegments: string[] = [];
+
+  // 1. Decompress /FlateDecode PDF streams and parse BT..ET text blocks
+  let searchPos = 0;
+  while (searchPos < buffer.length) {
+    const streamIdx = buffer.indexOf('stream', searchPos, 'latin1');
+    if (streamIdx === -1) break;
+    let dataStart = streamIdx + 6;
+    if (buffer[dataStart] === 0x0d && buffer[dataStart + 1] === 0x0a) dataStart += 2;
+    else if (buffer[dataStart] === 0x0a || buffer[dataStart] === 0x0d) dataStart += 1;
+
+    const endStreamIdx = buffer.indexOf('endstream', dataStart, 'latin1');
+    if (endStreamIdx === -1) break;
+
+    const slice = buffer.subarray(dataStart, endStreamIdx);
+    let decompressedText = '';
+    try {
+      const inflated = zlib.inflateSync(slice);
+      decompressedText = inflated.toString('latin1');
+    } catch {
+      try {
+        const rawInflated = zlib.inflateRawSync(slice);
+        decompressedText = rawInflated.toString('latin1');
+      } catch {
+        // Uncompressed or non-flate stream
+        decompressedText = slice.toString('latin1');
+      }
+    }
+
+    if (decompressedText.includes('BT') || decompressedText.includes('Tj') || decompressedText.includes('TJ')) {
+      const txt = extractTextFromPdfContentStream(decompressedText);
+      if (txt) extractedSegments.push(txt);
+    }
+
+    searchPos = endStreamIdx + 9;
+  }
+
+  // 2. Fallback: scan uncompressed raw PDF content if compressed stream yielded nothing
+  if (extractedSegments.length === 0) {
+    const rawBt = extractTextFromPdfContentStream(rawLatin1);
+    if (rawBt) extractedSegments.push(rawBt);
+  }
+
+  const combined = extractedSegments
+    .join('\n\n')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  return combined.slice(0, 40000);
+}
+
+function extractTextFromDocxBuffer(buffer: Buffer): string {
+  // Scan ZIP local file entries for word/document.xml
+  let offset = 0;
+  while (offset + 30 < buffer.length) {
+    if (buffer.readUInt32LE(offset) !== 0x04034b50) {
+      offset += 1;
+      continue;
+    }
+    const compressionMethod = buffer.readUInt16LE(offset + 8);
+    const compressedSize = buffer.readUInt32LE(offset + 18);
+    const fileNameLen = buffer.readUInt16LE(offset + 26);
+    const extraLen = buffer.readUInt16LE(offset + 28);
+    const nameStart = offset + 30;
+    const fileName = buffer.subarray(nameStart, nameStart + fileNameLen).toString('utf8');
+    const dataStart = nameStart + fileNameLen + extraLen;
+    const dataEnd = compressedSize > 0 ? dataStart + compressedSize : buffer.indexOf(Buffer.from([0x50, 0x4b, 0x03, 0x04]), dataStart);
+    const payload = buffer.subarray(dataStart, dataEnd > dataStart ? dataEnd : buffer.length);
+
+    if (fileName === 'word/document.xml' || fileName.startsWith('ppt/slides/slide')) {
+      try {
+        const xmlBuf = compressionMethod === 8 ? zlib.inflateRawSync(payload) : payload;
+        const xmlStr = xmlBuf.toString('utf8');
+        const text = xmlStr
+          .replace(/<\/w:p>|<\/a:p>/g, '\n')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/&amp;/g, '&')
+          .replace(/&lt;/g, '<')
+          .replace(/&gt;/g, '>')
+          .replace(/&quot;/g, '"')
+          .replace(/\s+\n/g, '\n')
+          .replace(/[ \t]{2,}/g, ' ')
+          .trim();
+        if (text) return text.slice(0, 40000);
+      } catch {
+        // continue scanning
+      }
+    }
+    offset = dataEnd > dataStart ? dataEnd : offset + 4;
+  }
+  return '';
+}
+
+interface TutorUploadedMaterial {
+  id?: string;
+  title: string;
+  courseId?: string;
+  workshopTaskId?: string;
+  extractedText: string;
+}
+
 interface TutorRequestBody {
   question?: string;
   mode?: 'teach' | 'socratic' | 'diagnose' | 'quiz' | 'self_study';
   language?: 'en' | 'am' | 'om' | 'sid';
+  uploadedMaterial?: TutorUploadedMaterial | null;
+  strictDocumentOnly?: boolean;
   selectedComponent?: {
     id: string;
     name: string;
@@ -212,9 +374,9 @@ interface TutorRequestBody {
 
 const LANGUAGE_NAMES: Record<string, string> = {
   en: 'English',
-  am: 'Amharic (with standard automotive technical terms kept in English in parentheses)',
-  om: 'Afaan Oromo (with standard automotive technical terms kept in English in parentheses)',
-  sid: 'Sidaamu Afoo (with standard automotive technical terms kept in English in parentheses)',
+  am: 'Amharic (አማርኛ — translate explanations clearly into natural Amharic while keeping standard automotive technical terms in English in parentheses)',
+  om: 'Afaan Oromo (keep standard automotive technical terms in English in parentheses)',
+  sid: 'Sidaamu Afoo (keep standard automotive technical terms in English in parentheses)',
 };
 
 function buildTutorSystemInstruction(body: TutorRequestBody): string {
@@ -227,17 +389,29 @@ function buildTutorSystemInstruction(body: TutorRequestBody): string {
       : mode === 'diagnose'
         ? 'Walk the student through systematic root-cause automotive fault diagnosis using the simulated telemetry, OBD-II codes, and multimeter/tool workflow.'
         : mode === 'quiz'
-          ? 'Generate one crisp, practical workshop knowledge-check question based on the selected component or active procedure, wait for the student to answer, or evaluate their answer clearly.'
+          ? 'Generate one crisp, practical workshop knowledge-check question based on the selected course material, component, or active procedure, and evaluate student answers clearly.'
           : mode === 'self_study'
-            ? 'Provide a structured self-study mini-lesson (1. Component Purpose, 2. How It Works, 3. Workshop Inspection & Safety, 4. Self-Test Check Question) so the student can learn independently.'
+            ? 'Provide a structured self-study mini-lesson (1. Key Concept, 2. How It Works, 3. Practical Workshop Application & Safety, 4. Check Question) so the student can learn independently.'
             : 'Explain clearly, step-by-step, like a friendly master automotive TVET instructor standing beside the student at a workshop bay.';
 
   const contextLines = [
-    `Teaching Language: ${lang}.`,
+    `Teaching Language: ${lang}. You MUST respond in ${lang}, even if the uploaded course document is written in English or another language.`,
     `Pedagogical Mode: ${modeDirective}`,
     'Safety Rule: Remind students of workshop safety (jack stands, negative battery terminal first, hot coolant hazard, torque specs) when relevant. Clearly note that simulated readings are educational training values.',
     'Format: Keep responses concise (3-6 short bullets or numbered steps) and always end with one actionable next step in the 3D workshop or one short check question.',
   ];
+
+  if (body.uploadedMaterial?.extractedText) {
+    const excerpt = body.uploadedMaterial.extractedText.trim().slice(0, 18000);
+    contextLines.push(
+      `UPLOADED INSTRUCTOR COURSE DOCUMENT ("${body.uploadedMaterial.title}"):\n"""\n${excerpt}\n"""`
+    );
+    if (body.strictDocumentOnly !== false) {
+      contextLines.push(
+        'STRICT DOCUMENT GROUNDING RULE: Base your teaching, explanations, summaries, and workshop step mapping strictly on the UPLOADED INSTRUCTOR COURSE DOCUMENT above (and the student’s active 3D workshop telemetry/steps if practicing it in the 3D bay). Do NOT invent outside textbook facts that contradict or are absent from the uploaded file. If the student asks about a topic not covered in the uploaded document, politely state in the Teaching Language that it is not covered in the uploaded course file and offer to explain what is in the document instead.'
+      );
+    }
+  }
 
   if (body.selectedComponent) {
     contextLines.push(
@@ -302,7 +476,7 @@ function buildTutorSystemInstruction(body: TutorRequestBody): string {
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '15mb' }));
 
   const server = http.createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws/workflow' });
@@ -460,8 +634,8 @@ async function startServer() {
       return;
     }
 
-    if (question.length > 2500) {
-      res.status(400).json({ error: 'Prompt is too long. Please keep questions under 2,500 characters.' });
+    if (question.length > 8000) {
+      res.status(400).json({ error: 'Prompt is too long. Please keep questions under 8,000 characters.' });
       return;
     }
 
@@ -518,6 +692,207 @@ async function startServer() {
         return;
       }
       res.status(500).json({ error: 'Unable to reach AI instructor right now. Please try again.' });
+    }
+  });
+
+  app.post('/api/ai/extract-pdf', async (req, res) => {
+    const body = (req.body || {}) as {
+      fileName?: string;
+      mimeType?: string;
+      base64?: string;
+      contentText?: string;
+    };
+
+    const fileName = sanitizeStr(body.fileName, 200);
+    const mimeType = sanitizeStr(body.mimeType, 120).toLowerCase();
+    const rawBase64 = typeof body.base64 === 'string' ? body.base64 : '';
+    const cleanBase64 = rawBase64.includes(',') ? rawBase64.split(',')[1] || '' : rawBase64;
+
+    if (typeof body.contentText === 'string' && body.contentText.trim().length > 0) {
+      res.json({
+        success: true,
+        text: body.contentText.trim().slice(0, 40000),
+        method: 'plain_text',
+      });
+      return;
+    }
+
+    if (!cleanBase64) {
+      res.status(400).json({ error: 'No file data supplied for extraction.' });
+      return;
+    }
+
+    try {
+      const buffer = Buffer.from(cleanBase64, 'base64');
+      const lowerName = fileName.toLowerCase();
+
+      if (mimeType.startsWith('text/') || lowerName.endsWith('.txt') || lowerName.endsWith('.md') || lowerName.endsWith('.csv')) {
+        const plain = buffer.toString('utf8').replace(/\0/g, '').trim();
+        res.json({ success: true, text: plain.slice(0, 40000), method: 'utf8_text' });
+        return;
+      }
+
+      if (lowerName.endsWith('.docx') || lowerName.endsWith('.pptx') || mimeType.includes('officedocument')) {
+        const officeText = extractTextFromDocxBuffer(buffer);
+        if (officeText.length > 0) {
+          res.json({ success: true, text: officeText, method: 'office_xml' });
+          return;
+        }
+      }
+
+      // Extract native PDF text streams first
+      let pdfText = extractTextFromPdfBuffer(buffer);
+      let method = 'pdf_stream';
+
+      // If PDF appears scanned or uses complex CID font encoding (<80 chars) and Gemini is available, use multimodal PDF extraction
+      if (pdfText.length < 80) {
+        const ai = getGeminiClient();
+        if (ai && cleanBase64.length < 8_000_000) {
+          try {
+            const response = await ai.models.generateContent({
+              model: 'gemini-4-hydrogen',
+              contents: {
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType: mimeType === 'application/pdf' || lowerName.endsWith('.pdf') ? 'application/pdf' : 'application/pdf',
+                      data: cleanBase64,
+                    },
+                  },
+                  {
+                    text: 'Extract all readable course text, headings, numbered procedures, safety warnings, and technical specifications cleanly from this instructor course PDF. Output only the extracted educational text.',
+                  },
+                ],
+              },
+              config: {
+                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+              },
+            });
+            const gemText = response.text?.trim();
+            if (gemText && gemText.length > pdfText.length) {
+              pdfText = gemText.slice(0, 40000);
+              method = 'gemini_pdf';
+            }
+          } catch (gemErr) {
+            console.warn('[extract-pdf] Gemini fallback extraction failed:', gemErr);
+          }
+        }
+      }
+
+      res.json({
+        success: true,
+        text: pdfText,
+        method,
+      });
+    } catch (err) {
+      console.warn('[extract-pdf] Error decoding document:', err);
+      res.status(400).json({ error: 'Unable to parse uploaded document bytes.' });
+    }
+  });
+
+  app.post('/api/ai/diagnose', async (req, res) => {
+    const body = (req.body || {}) as {
+      vehicleId?: string;
+      description?: string;
+      symptoms?: string[];
+      timing?: string;
+      warningLights?: string[];
+      recentRepairs?: string;
+      language?: string;
+    };
+
+    const description = sanitizeStr(body.description, 1500);
+    if (!description) {
+      res.status(400).json({ error: 'Please provide a symptom description.' });
+      return;
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        code: 'GEMINI_KEY_MISSING',
+        error: 'Gemini API key is not configured on the server; using offline diagnostic analysis.',
+      });
+      return;
+    }
+
+    try {
+      const lang = LANGUAGE_NAMES[body.language || 'en'] || 'English';
+      const prompt = [
+        `Respond cleanly in ${lang}.`,
+        `Vehicle ID: ${sanitizeStr(body.vehicleId, 80) || 'General Vehicle'}`,
+        `Description: ${description}`,
+        `Symptoms: ${Array.isArray(body.symptoms) ? body.symptoms.join(', ') : 'None listed'}`,
+        `Timing: ${sanitizeStr(body.timing, 120) || 'Unspecified'}`,
+        `Warning Lights: ${Array.isArray(body.warningLights) ? body.warningLights.join(', ') : 'None'}`,
+        `Recent Repairs: ${sanitizeStr(body.recentRepairs, 400) || 'None'}`,
+      ].join('\n');
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          systemInstruction:
+            'You are a master automotive diagnostic technician. Analyze the vehicle symptoms carefully, prioritize safety checks first, and output realistic educational troubleshooting guidance strictly matching the requested JSON schema.',
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              summary: { type: Type.STRING },
+              possibleCauses: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    title: { type: Type.STRING },
+                    description: { type: Type.STRING },
+                    probability: { type: Type.NUMBER },
+                  },
+                  required: ['title', 'description', 'probability'],
+                },
+              },
+              recommendedChecks: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    title: { type: Type.STRING },
+                    description: { type: Type.STRING },
+                    toolsRequired: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  },
+                  required: ['title', 'description', 'toolsRequired'],
+                },
+              },
+              nextSteps: { type: Type.ARRAY, items: { type: Type.STRING } },
+              safetyNotes: { type: Type.ARRAY, items: { type: Type.STRING } },
+              confidence: { type: Type.NUMBER },
+              disclaimer: { type: Type.STRING },
+            },
+            required: [
+              'summary',
+              'possibleCauses',
+              'recommendedChecks',
+              'nextSteps',
+              'safetyNotes',
+              'confidence',
+              'disclaimer',
+            ],
+          },
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      });
+
+      const rawJson = response.text?.trim();
+      if (!rawJson) {
+        res.status(502).json({ error: 'Empty diagnostic response from Gemini.' });
+        return;
+      }
+
+      const parsed = JSON.parse(rawJson);
+      res.json(parsed);
+    } catch (err) {
+      console.warn('[api/ai/diagnose] Gemini diagnostic failed:', err);
+      res.status(502).json({ error: 'Gemini diagnostic analysis temporarily unavailable.' });
     }
   });
 

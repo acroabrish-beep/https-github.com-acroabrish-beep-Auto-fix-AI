@@ -7,9 +7,11 @@ import { labService } from '../../services/lab/labService';
 import { Permission, Role } from 'appwrite';
 import {
   createCourseMaterial,
+  extractFileTextBeforeUpload,
   listCourseMaterials,
   validateMaterialFile,
 } from '../../services/ai/courseMaterials';
+import { PRACTICAL_TASKS } from '../../workshop/trades/automotiveData';
 import {
   UserProfile,
   LearningModule,
@@ -72,7 +74,10 @@ export const InstructorDashboard: React.FC = () => {
   const [materialTitle, setMaterialTitle] = useState('');
   const [materialDescription, setMaterialDescription] = useState('');
   const [materialCourseId, setMaterialCourseId] = useState('');
+  const [materialWorkshopTaskId, setMaterialWorkshopTaskId] = useState('');
   const [materialFile, setMaterialFile] = useState<File | null>(null);
+  const [materialExtractedText, setMaterialExtractedText] = useState('');
+  const [extractingMaterial, setExtractingMaterial] = useState(false);
   const [uploadingMaterial, setUploadingMaterial] = useState(false);
   const [materialSuccess, setMaterialSuccess] = useState<string | null>(null);
 
@@ -286,6 +291,23 @@ export const InstructorDashboard: React.FC = () => {
     }
   };
 
+  const handleSelectMaterialFile = async (file: File | null) => {
+    setMaterialFile(file);
+    setMaterialExtractedText('');
+    if (!file) return;
+    const uploadError = validateMaterialFile(file);
+    if (uploadError) return;
+    setExtractingMaterial(true);
+    try {
+      const extracted = await extractFileTextBeforeUpload(file);
+      if (extracted) {
+        setMaterialExtractedText(extracted);
+      }
+    } finally {
+      setExtractingMaterial(false);
+    }
+  };
+
   const handleUploadMaterial = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!materialFile || !materialCourseId || !user) return;
@@ -300,11 +322,16 @@ export const InstructorDashboard: React.FC = () => {
     setMaterialSuccess(null);
     setError(null);
     try {
-      const uploaded = await storageService.uploadFile(
-        BUCKETS.COURSE_MATERIALS,
-        materialFile,
-        [Permission.read(Role.users())]
-      );
+      const [uploaded, extracted] = await Promise.all([
+        storageService.uploadFile(
+          BUCKETS.COURSE_MATERIALS,
+          materialFile,
+          [Permission.read(Role.users())]
+        ),
+        materialExtractedText
+          ? Promise.resolve(materialExtractedText)
+          : extractFileTextBeforeUpload(materialFile),
+      ]);
 
       await createCourseMaterial({
         title: materialTitle.trim() || materialFile.name,
@@ -312,13 +339,23 @@ export const InstructorDashboard: React.FC = () => {
         fileId: uploaded.$id,
         bucketId: BUCKETS.COURSE_MATERIALS,
         courseId: materialCourseId,
+        extractedText: extracted || undefined,
+        fileName: materialFile.name,
+        mimeType: materialFile.type || 'application/octet-stream',
+        workshopTaskId: materialWorkshopTaskId || undefined,
       });
 
       setMaterialTitle('');
       setMaterialDescription('');
       setMaterialCourseId('');
+      setMaterialWorkshopTaskId('');
       setMaterialFile(null);
-      setMaterialSuccess('Course material uploaded and synced to enrolled students.');
+      setMaterialExtractedText('');
+      setMaterialSuccess(
+        extracted
+          ? `Course material uploaded with ${extracted.length.toLocaleString()} extracted characters synced for AI Tutor (English & Amharic).`
+          : 'Course material uploaded and synced to enrolled students.'
+      );
       await loadMaterials();
     } catch (err: any) {
       setError(err instanceof Error ? err.message : 'Failed to upload course material.');
@@ -624,13 +661,39 @@ export const InstructorDashboard: React.FC = () => {
                         onChange={(e) => setMaterialDescription(e.target.value)}
                         className="md:col-span-2 min-h-[80px] rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-brand-teal"
                       />
+                      <select
+                        value={materialWorkshopTaskId}
+                        onChange={(e) => setMaterialWorkshopTaskId(e.target.value)}
+                        className="md:col-span-2 rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 text-sm text-white focus:outline-none focus:ring-2 focus:ring-brand-teal"
+                      >
+                        <option value="">Link 3D Workshop Practice Task (Optional — AI Guided)</option>
+                        {PRACTICAL_TASKS.map((task) => (
+                          <option key={task.id} value={task.id}>
+                            3D Workshop: {task.title} ({task.category.replace('_', ' ')})
+                          </option>
+                        ))}
+                      </select>
                       <input
                         required
                         type="file"
                         accept=".pdf,.docx,.pptx,.txt"
-                        onChange={(e) => setMaterialFile(e.target.files?.[0] || null)}
+                        onChange={(e) => handleSelectMaterialFile(e.target.files?.[0] || null)}
                         className="md:col-span-2 rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 text-sm text-white file:mr-4 file:rounded-lg file:border-0 file:bg-brand-teal file:px-3 file:py-2 file:text-sm file:font-bold file:text-slate-950"
                       />
+                      {extractingMaterial && (
+                        <div className="md:col-span-2 flex items-center gap-2 text-xs text-slate-400">
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-brand-teal" />
+                          Reading uploaded document text for strictly grounded AI tutoring...
+                        </div>
+                      )}
+                      {!extractingMaterial && materialExtractedText && (
+                        <div className="md:col-span-2 rounded-xl border border-brand-teal/25 bg-slate-950/60 p-3 text-xs text-slate-300">
+                          <p className="font-semibold text-brand-teal">
+                            Ready for AI Tutor ({materialExtractedText.length.toLocaleString()} chars extracted)
+                          </p>
+                          <p className="mt-1 line-clamp-2 text-slate-400">{materialExtractedText}</p>
+                        </div>
+                      )}
                       <div className="md:col-span-2">
                         <button
                           type="submit"
@@ -659,6 +722,7 @@ export const InstructorDashboard: React.FC = () => {
                             <tr>
                               <th className="px-6 py-3 font-semibold">Title</th>
                               <th className="px-6 py-3 font-semibold">Course</th>
+                              <th className="px-6 py-3 font-semibold">3D Workshop & AI Grounding</th>
                               <th className="px-6 py-3 font-semibold">File ID</th>
                             </tr>
                           </thead>
@@ -669,6 +733,24 @@ export const InstructorDashboard: React.FC = () => {
                                 <td className="px-6 py-4 text-slate-400">
                                   {courses.find((course) => course.$id === material.courseId)?.title ||
                                     material.courseId}
+                                </td>
+                                <td className="px-6 py-4 text-xs">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    {material.extractedText ? (
+                                      <span className="rounded-md bg-brand-teal/15 px-2 py-0.5 font-semibold text-brand-teal">
+                                        AI Text Ready ({material.extractedText.length} chars)
+                                      </span>
+                                    ) : (
+                                      <span className="rounded-md bg-slate-800 px-2 py-0.5 text-slate-400">
+                                        Summary Ready
+                                      </span>
+                                    )}
+                                    {material.workshopTaskId && (
+                                      <span className="rounded-md bg-sky-500/15 px-2 py-0.5 font-semibold text-sky-300">
+                                        3D: {PRACTICAL_TASKS.find((t) => t.id === material.workshopTaskId)?.title || material.workshopTaskId}
+                                      </span>
+                                    )}
+                                  </div>
                                 </td>
                                 <td className="px-6 py-4 text-slate-400 font-mono text-xs">{material.fileId}</td>
                               </tr>

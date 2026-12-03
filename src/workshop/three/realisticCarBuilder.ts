@@ -134,6 +134,68 @@ export function createSculptedRoofGeometry(): THREE.BufferGeometry {
 }
 
 /**
+ * Sculpted contoured door skin with shoulder beltline crease and lower aero sill chamfer.
+ */
+export function createSculptedDoorGeometry(): THREE.BufferGeometry {
+  const s = new THREE.Shape();
+  // Cross section in (X thickness, Y height) extruded along door length Z (-1.18..0)
+  s.moveTo(-0.04, -0.3);
+  s.lineTo(0.035, -0.3);
+  s.quadraticCurveTo(0.068, -0.14, 0.058, 0.06);
+  s.lineTo(0.048, 0.22);
+  s.lineTo(0.025, 0.3);
+  s.lineTo(-0.04, 0.3);
+  s.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(s, {
+    depth: 1.15,
+    bevelEnabled: true,
+    bevelThickness: 0.016,
+    bevelSize: 0.014,
+    bevelSegments: 3,
+    curveSegments: 12,
+  });
+  geo.translate(0, 0, -1.165);
+  return geo;
+}
+
+/**
+ * Contoured wraparound front or rear bumper fascia cross-section.
+ */
+function createContouredFasciaGeometry(isFront: boolean): THREE.BufferGeometry {
+  const s = new THREE.Shape();
+  // Plan-view profile in (X width, Z depth) extruded vertically across bumper height
+  if (isFront) {
+    s.moveTo(-0.88, -0.12);
+    s.quadraticCurveTo(-0.86, 0.08, -0.64, 0.14);
+    s.quadraticCurveTo(0.0, 0.2, 0.64, 0.14);
+    s.quadraticCurveTo(0.86, 0.08, 0.88, -0.12);
+    s.lineTo(0.76, -0.12);
+    s.quadraticCurveTo(0.0, 0.04, -0.76, -0.12);
+    s.closePath();
+  } else {
+    s.moveTo(-0.88, 0.12);
+    s.quadraticCurveTo(-0.85, -0.07, -0.62, -0.14);
+    s.quadraticCurveTo(0.0, -0.19, 0.62, -0.14);
+    s.quadraticCurveTo(0.85, -0.07, 0.88, 0.12);
+    s.lineTo(0.76, 0.12);
+    s.quadraticCurveTo(0.0, -0.03, -0.76, 0.12);
+    s.closePath();
+  }
+
+  const geo = new THREE.ExtrudeGeometry(s, {
+    depth: 0.25,
+    bevelEnabled: true,
+    bevelThickness: 0.025,
+    bevelSize: 0.02,
+    bevelSegments: 3,
+    curveSegments: 18,
+  });
+  geo.rotateX(-Math.PI / 2);
+  return geo;
+}
+
+/**
  * Builds front/rear contoured fascias, projector headlights + LED DRL blades, honeycomb grille,
  * wheel arch flares, inner wheel liners, rocker skirts, and full-width LED tail light assembly.
  */
@@ -176,12 +238,17 @@ export function buildSculptedExteriorTrim(
   quarterR.position.x = 0.89;
   registerPainted(quarterR);
 
-  // Sculpted side rocker skirts below doorways
+  // Sculpted side rocker skirts + painted aero sill flare below doorways
   [-0.84, 0.84].forEach((rx) => {
-    const rocker = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 1.24), materials.glossTrim);
-    rocker.position.set(rx, 0.25, 0.03);
+    const sign = rx < 0 ? -1 : 1;
+    const rocker = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.11, 1.24), materials.glossTrim);
+    rocker.position.set(rx, 0.23, 0.03);
     rocker.castShadow = !isSoftwareGl;
     vehicleGroup.add(rocker);
+
+    const rockerTrim = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.07, 1.2), materials.carPaint);
+    rockerTrim.position.set(rx + sign * 0.015, 0.31, 0.03);
+    registerPainted(rockerTrim);
   });
 
   // Flared black wheel-arch lips & inner wheel-well liners (4 corners)
@@ -211,9 +278,16 @@ export function buildSculptedExteriorTrim(
     vehicleGroup.add(liner);
   });
 
-  // Sculpted Roof + Sloped A/B/C Pillars
+  // Sculpted Roof + Roof Ditch Trim + Sloped A/B/C Pillars
   const roof = new THREE.Mesh(createSculptedRoofGeometry(), materials.carPaint);
   registerPainted(roof);
+
+  [-0.66, 0.66].forEach((rtx) => {
+    const roofChannel = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.02, 1.35), materials.glossTrim);
+    roofChannel.position.set(rtx, 1.42, -0.2);
+    roofChannel.rotation.x = -0.02;
+    vehicleGroup.add(roofChannel);
+  });
 
   // Shark-fin roof antenna
   const antenna = new THREE.Mesh(new THREE.ConeGeometry(0.036, 0.08, 4), materials.glossTrim);
@@ -222,112 +296,133 @@ export function buildSculptedExteriorTrim(
   vehicleGroup.add(antenna);
 
   [-0.73, 0.73].forEach((px) => {
-    const aPillar = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.65, 0.095), materials.glossTrim);
+    const aPillar = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.66, 0.095), materials.carPaint);
     aPillar.position.set(px, 1.15, 0.56);
     aPillar.rotation.x = 0.62;
-    vehicleGroup.add(aPillar);
+    registerPainted(aPillar);
 
     const bPillar = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.54, 0.1), materials.glossTrim);
     bPillar.position.set(px, 1.16, -0.18);
     vehicleGroup.add(bPillar);
 
-    const cPillar = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.64, 0.12), materials.carPaint);
+    const cPillar = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.65, 0.13), materials.carPaint);
     cPillar.position.set(px, 1.15, -1.0);
     cPillar.rotation.x = -0.66;
     registerPainted(cPillar);
   });
 
-  // Front Bumper + Aerodynamic Splitter + Honeycomb Grille + Projector Headlights
+  // Contoured Wraparound Front Bumper + Aerodynamic Splitter + Honeycomb Grille + Projector Headlights
   const frontBumperCore = new THREE.Mesh(
-    new THREE.BoxGeometry(1.78, 0.25, 0.24),
+    createContouredFasciaGeometry(true),
     materials.carPaint
   );
-  frontBumperCore.position.set(0, 0.48, 2.13);
+  frontBumperCore.position.set(0, 0.36, 2.09);
   registerPainted(frontBumperCore);
 
   const frontSplitter = new THREE.Mesh(
-    new THREE.BoxGeometry(1.82, 0.055, 0.3),
+    createContouredFasciaGeometry(true),
     materials.glossTrim
   );
-  frontSplitter.position.set(0, 0.27, 2.16);
+  frontSplitter.scale.set(1.02, 0.24, 1.08);
+  frontSplitter.position.set(0, 0.25, 2.1);
   vehicleGroup.add(frontSplitter);
 
   // Upper honeycomb radiator grille + chrome surround frame
   const grilleCore = new THREE.Mesh(
-    new THREE.BoxGeometry(0.96, 0.23, 0.05),
+    new THREE.BoxGeometry(0.96, 0.22, 0.05),
     materials.grilleMeshMat
   );
-  grilleCore.position.set(0, 0.62, 2.21);
+  grilleCore.position.set(0, 0.62, 2.22);
   vehicleGroup.add(grilleCore);
 
   const grilleFrame = new THREE.Mesh(
-    new THREE.BoxGeometry(1.02, 0.27, 0.03),
+    new THREE.BoxGeometry(1.02, 0.26, 0.03),
     materials.chrome
   );
-  grilleFrame.position.set(0, 0.62, 2.19);
+  grilleFrame.position.set(0, 0.62, 2.2);
   vehicleGroup.add(grilleFrame);
 
   // Lower bumper cooling intake grille
   const lowerGrille = new THREE.Mesh(
-    new THREE.BoxGeometry(1.1, 0.12, 0.04),
+    new THREE.BoxGeometry(1.08, 0.11, 0.05),
     materials.grilleMeshMat
   );
-  lowerGrille.position.set(0, 0.36, 2.23);
+  lowerGrille.position.set(0, 0.36, 2.24);
   vehicleGroup.add(lowerGrille);
 
   // Front emblem badge
-  const emblem = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.02, 16), materials.chrome);
+  const emblem = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.022, 16), materials.chrome);
   emblem.rotation.x = Math.PI / 2;
-  emblem.position.set(0, 0.66, 2.24);
+  emblem.position.set(0, 0.66, 2.25);
   vehicleGroup.add(emblem);
 
-  // Multi-element Projector Headlights + LED DRLs + Fog lights
+  // Multi-element Projector Headlights + Chrome Shrouds + Clear Polycarbonate Lenses + LED DRLs
   [-0.66, 0.66].forEach((hx) => {
     const sign = hx < 0 ? -1 : 1;
-    const housing = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.15, 0.16), materials.glossTrim);
-    housing.position.set(hx, 0.67, 2.13);
-    housing.rotation.y = sign * 0.16;
+    const housing = new THREE.Mesh(new THREE.BoxGeometry(0.37, 0.145, 0.16), materials.glossTrim);
+    housing.position.set(hx, 0.675, 2.12);
+    housing.rotation.y = sign * 0.18;
     vehicleGroup.add(housing);
+
+    // Chrome inner projector bezel rings
+    const bezel = new THREE.Mesh(new THREE.TorusGeometry(0.044, 0.007, 8, 18), materials.chrome);
+    bezel.position.set(hx - sign * 0.05, 0.68, 2.205);
+    bezel.rotation.y = sign * 0.18;
+    vehicleGroup.add(bezel);
 
     const lensMat = materials.headlightGlow.clone();
     headlightMats.push(lensMat);
-    const projector = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.05, 16), lensMat);
+    const projector = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.05, 16), lensMat);
     projector.rotation.x = Math.PI / 2;
-    projector.position.set(hx - sign * 0.05, 0.68, 2.2);
+    projector.position.set(hx - sign * 0.05, 0.68, 2.19);
     vehicleGroup.add(projector);
 
-    const highBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.05, 16), lensMat);
+    const highBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.031, 0.031, 0.05, 16), lensMat);
     highBeam.rotation.x = Math.PI / 2;
-    highBeam.position.set(hx + sign * 0.05, 0.68, 2.18);
+    highBeam.position.set(hx + sign * 0.055, 0.68, 2.17);
     vehicleGroup.add(highBeam);
+
+    // Amber corner indicator pod
+    const cornerAmber = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.04, 0.04), materials.amberSignal);
+    cornerAmber.position.set(hx + sign * 0.14, 0.66, 2.11);
+    cornerAmber.rotation.y = sign * 0.25;
+    vehicleGroup.add(cornerAmber);
 
     const drlMat = materials.drlGlow.clone();
     drlMats.push(drlMat);
-    const drlBlade = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.02, 0.04), drlMat);
-    drlBlade.position.set(hx, 0.615, 2.2);
-    drlBlade.rotation.y = sign * 0.16;
+    const drlBlade = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.018, 0.04), drlMat);
+    drlBlade.position.set(hx, 0.618, 2.2);
+    drlBlade.rotation.y = sign * 0.18;
     vehicleGroup.add(drlBlade);
+
+    // Outer clear headlight cover lens
+    const outerGlass = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.15, 0.025), materials.windowGlass);
+    outerGlass.position.set(hx, 0.675, 2.2);
+    outerGlass.rotation.y = sign * 0.18;
+    outerGlass.renderOrder = 4;
+    vehicleGroup.add(outerGlass);
 
     // Lower fog light pod
     const fogPod = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.04, 14), lensMat);
     fogPod.rotation.x = Math.PI / 2;
-    fogPod.position.set(hx + sign * 0.04, 0.37, 2.22);
+    fogPod.position.set(hx + sign * 0.04, 0.37, 2.23);
     vehicleGroup.add(fogPod);
   });
 
-  // Rear Fascia, Diffuser Fins, Full-Width LED Tail Lights & Dual Chrome Exhaust Tips
+  // Contoured Wraparound Rear Fascia, Diffuser Fins, Full-Width LED Tail Lights & Dual Chrome Exhaust Tips
   const rearBumper = new THREE.Mesh(
-    new THREE.BoxGeometry(1.78, 0.28, 0.24),
+    createContouredFasciaGeometry(false),
     materials.carPaint
   );
-  rearBumper.position.set(0, 0.5, -2.02);
+  rearBumper.position.set(0, 0.36, -1.98);
   registerPainted(rearBumper);
 
   const rearDiffuser = new THREE.Mesh(
-    new THREE.BoxGeometry(1.52, 0.14, 0.12),
+    createContouredFasciaGeometry(false),
     materials.glossTrim
   );
-  rearDiffuser.position.set(0, 0.31, -2.09);
+  rearDiffuser.scale.set(0.88, 0.45, 1.04);
+  rearDiffuser.position.set(0, 0.25, -2.01);
   vehicleGroup.add(rearDiffuser);
 
   // Vertical diffuser strakes
@@ -337,21 +432,37 @@ export function buildSculptedExteriorTrim(
     vehicleGroup.add(fin);
   });
 
-  // Tail lights + center LED lightbar
+  // Tail lights + smoked housings + center LED lightbar
   const tailMat = materials.taillightGlow.clone();
   taillightMats.push(tailMat);
-  const centerBar = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.036, 0.04), tailMat);
-  centerBar.position.set(0, 0.79, -2.05);
+  const centerBarHousing = new THREE.Mesh(new THREE.BoxGeometry(1.14, 0.055, 0.045), materials.glossTrim);
+  centerBarHousing.position.set(0, 0.79, -2.04);
+  vehicleGroup.add(centerBarHousing);
+
+  const centerBar = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.026, 0.05), tailMat);
+  centerBar.position.set(0, 0.79, -2.055);
   vehicleGroup.add(centerBar);
 
   [-0.66, 0.66].forEach((tx) => {
-    const tailCluster = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.13, 0.08), tailMat);
-    tailCluster.position.set(tx, 0.79, -2.03);
+    const sign = tx < 0 ? -1 : 1;
+    const tailFrame = new THREE.Mesh(new THREE.BoxGeometry(0.39, 0.15, 0.09), materials.glossTrim);
+    tailFrame.position.set(tx, 0.79, -2.02);
+    tailFrame.rotation.y = -sign * 0.12;
+    vehicleGroup.add(tailFrame);
+
+    const tailCluster = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.11, 0.095), tailMat);
+    tailCluster.position.set(tx, 0.79, -2.035);
+    tailCluster.rotation.y = -sign * 0.12;
     vehicleGroup.add(tailCluster);
 
-    const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.14, 16), materials.chrome);
+    const tailAmber = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.025, 0.1), materials.amberSignal);
+    tailAmber.position.set(tx + sign * 0.07, 0.75, -2.035);
+    tailAmber.rotation.y = -sign * 0.12;
+    vehicleGroup.add(tailAmber);
+
+    const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.046, 0.15, 18), materials.chrome);
     tip.rotation.x = Math.PI / 2;
-    tip.position.set(tx * 0.82, 0.31, -2.13);
+    tip.position.set(tx * 0.82, 0.31, -2.14);
     vehicleGroup.add(tip);
   });
 

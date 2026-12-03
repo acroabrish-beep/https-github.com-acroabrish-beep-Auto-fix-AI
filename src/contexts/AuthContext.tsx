@@ -45,7 +45,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             userProfile = await profilesService.ensureMyProfile();
           } catch (createError) {
             // Database/function unavailable — do not crash a valid auth session.
-            console.error('Profile provisioning failed:', createError);
+            console.warn('Profile provisioning warning:', createError);
             setProfile(null);
             setLoading(false);
             return;
@@ -53,13 +53,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
         setProfile(userProfile);
       } catch (profileError) {
-        console.error('Failed to load profile:', profileError);
+        console.warn('Failed to load profile cleanly:', profileError);
         // Keep existing session alive; profile creation is server-side responsibility.
         // Do NOT setUser(null) / setProfile(null) here, which would log out a valid Appwrite user.
         setProfile(profile); // preserve whatever profile we had before
       }
     } catch (error) {
-      console.error('Failed to refresh session:', error);
+      console.warn('Session refresh warning:', error);
       setUser(null);
       setProfile(null);
     } finally {
@@ -77,7 +77,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUser(null);
       setProfile(null);
     } catch (error) {
-      console.error('Logout failed:', error);
+      console.warn('Logout warning:', error);
     }
   };
 

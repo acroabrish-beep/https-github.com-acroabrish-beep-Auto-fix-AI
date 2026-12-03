@@ -18,7 +18,7 @@ export const useDiagnostics = () => {
       const data = await diagnosticsService.listUserSessions(user.$id);
       setSessions(data);
     } catch (err: any) {
-      console.error('History fetch error:', err);
+      console.warn('History fetch warning:', err);
     } finally {
       setLoading(false);
     }

@@ -4,6 +4,7 @@ export interface ProceduralTextureSet {
   floorColor: THREE.CanvasTexture;
   metalGrain: THREE.CanvasTexture;
   castMetalBump: THREE.CanvasTexture;
+  paintFlakeBump: THREE.CanvasTexture;
   rotorBrush: THREE.CanvasTexture;
   contactShadow: THREE.CanvasTexture;
   tireTread: THREE.CanvasTexture;
@@ -114,6 +115,25 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   castMetalBump.wrapS = THREE.RepeatWrapping;
   castMetalBump.wrapT = THREE.RepeatWrapping;
   castMetalBump.repeat.set(4, 4);
+
+  // 2c. Ultra-fine metallic paint flake bump (NoColorSpace) for deep automotive clearcoat
+  const flakeCanvas = document.createElement('canvas');
+  flakeCanvas.width = 256;
+  flakeCanvas.height = 256;
+  const flctx = flakeCanvas.getContext('2d')!;
+  flctx.fillStyle = '#808080';
+  flctx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 6500; i++) {
+    const x = (i * 89 + (i % 13) * 7) % 256;
+    const y = (i * 173 + Math.floor(i / 11) * 23) % 256;
+    flctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.12)';
+    flctx.fillRect(x, y, 1, 1);
+  }
+  const paintFlakeBump = new THREE.CanvasTexture(flakeCanvas);
+  paintFlakeBump.colorSpace = THREE.NoColorSpace;
+  paintFlakeBump.wrapS = THREE.RepeatWrapping;
+  paintFlakeBump.wrapT = THREE.RepeatWrapping;
+  paintFlakeBump.repeat.set(10, 10);
 
   // 3. Radial machined & cross-drilled brake rotor pattern
   const rotorCanvas = document.createElement('canvas');
@@ -366,6 +386,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     floorColor,
     metalGrain,
     castMetalBump,
+    paintFlakeBump,
     rotorBrush,
     contactShadow,
     tireTread,
@@ -378,6 +399,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       floorColor.dispose();
       metalGrain.dispose();
       castMetalBump.dispose();
+      paintFlakeBump.dispose();
       rotorBrush.dispose();
       contactShadow.dispose();
       tireTread.dispose();

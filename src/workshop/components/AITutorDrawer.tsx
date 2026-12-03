@@ -11,7 +11,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { generateChatReply } from '../../services/ai/chat';
+import { generateChatReply, type ChatUploadedMaterial } from '../../services/ai/chat';
 import { runLocalChatReply } from '../../lib/localStore';
 import { isAppwriteConfigured } from '../../lib/appwrite';
 import type {
@@ -55,6 +55,7 @@ interface AITutorDrawerProps {
   hoodOpen: boolean;
   removedComponents: Set<string>;
   language: 'en' | 'am' | 'om' | 'sid';
+  uploadedMaterial?: ChatUploadedMaterial | null;
 }
 
 const TUTOR_LANG_OPTIONS: Array<{ id: TutorLang; label: string }> = [
@@ -105,9 +106,9 @@ export const AITutorDrawer: React.FC<AITutorDrawerProps> = ({
   hoodOpen,
   removedComponents,
   language,
+  uploadedMaterial = null,
 }) => {
-  // Default to Amharic ('am') as requested, unless app language explicitly switches later
-  const [tutorLang, setTutorLang] = useState<TutorLang>('am');
+  const [tutorLang, setTutorLang] = useState<TutorLang>(language || 'am');
   const [mode, setMode] = useState<TutorMode>('teach');
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
@@ -122,13 +123,13 @@ export const AITutorDrawer: React.FC<AITutorDrawerProps> = ({
     {
       id: 'welcome',
       role: 'assistant',
-      content: buildWelcomeMessage('am'),
-      sourceLabel: isAppwriteConfigured && APPWRITE_CHAT_FN ? 'Appwrite Chat AI' : 'አማርኛ AI Coach',
+      content: buildWelcomeMessage(language || 'am'),
+      sourceLabel: isAppwriteConfigured && APPWRITE_CHAT_FN ? 'Appwrite Chat AI' : 'AI Coach',
     },
   ]);
 
   useEffect(() => {
-    if (language && language !== 'en') {
+    if (language) {
       setTutorLang(language);
     }
   }, [language]);
@@ -323,13 +324,16 @@ export const AITutorDrawer: React.FC<AITutorDrawerProps> = ({
       setLoading(true);
 
       const systemPrompt = buildSystemContextPrompt(chosenMode);
-      const useAppwriteChatApi = isAppwriteConfigured && Boolean(APPWRITE_CHAT_FN);
+      const useAppwriteChatApi = isAppwriteConfigured && Boolean(APPWRITE_CHAT_FN) && !uploadedMaterial;
 
       try {
-        // 1. Primary original-app API path when Appwrite Chat Function is configured
+        // 1. Primary original-app API path when Appwrite Chat Function is configured (and no uploaded PDF lock)
         if (useAppwriteChatApi) {
           try {
-            const reply = await generateChatReply(trimmed, systemPrompt);
+            const reply = await generateChatReply(trimmed, systemPrompt, {
+              language: tutorLang,
+              mode: chosenMode,
+            });
             setMessages((prev) => [
               ...prev,
               {
@@ -353,6 +357,8 @@ export const AITutorDrawer: React.FC<AITutorDrawerProps> = ({
             question: trimmed,
             mode: chosenMode,
             language: tutorLang,
+            uploadedMaterial: uploadedMaterial || undefined,
+            strictDocumentOnly: Boolean(uploadedMaterial),
             selectedComponent: selectedComponent
               ? {
                   id: selectedComponent.id,
@@ -444,7 +450,12 @@ export const AITutorDrawer: React.FC<AITutorDrawerProps> = ({
         }
 
         // 3. Fallback directly to built-in multilingual local workshop tutor
-        const fallback = runLocalChatReply(trimmed, systemPrompt);
+        const fallback = runLocalChatReply(trimmed, systemPrompt, {
+          language: tutorLang,
+          mode: chosenMode,
+          uploadedMaterial,
+          strictDocumentOnly: Boolean(uploadedMaterial),
+        });
         setMessages((prev) => [
           ...prev,
           {
@@ -455,7 +466,12 @@ export const AITutorDrawer: React.FC<AITutorDrawerProps> = ({
           },
         ]);
       } catch {
-        const localReply = runLocalChatReply(trimmed, systemPrompt);
+        const localReply = runLocalChatReply(trimmed, systemPrompt, {
+          language: tutorLang,
+          mode: chosenMode,
+          uploadedMaterial,
+          strictDocumentOnly: Boolean(uploadedMaterial),
+        });
         setMessages((prev) => [
           ...prev,
           {
@@ -501,6 +517,7 @@ export const AITutorDrawer: React.FC<AITutorDrawerProps> = ({
       telemetry.oilPressurePsi,
       telemetry.rpm,
       tutorLang,
+      uploadedMaterial,
     ]
   );
 
@@ -562,6 +579,32 @@ export const AITutorDrawer: React.FC<AITutorDrawerProps> = ({
           ))}
         </div>
       </div>
+
+      {uploadedMaterial && (
+        <div className="rounded-lg border border-brand-teal/40 bg-brand-teal/10 p-2.5 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold text-brand-teal truncate">
+              {isAm ? 'የተጫነ ኮርስ ፋይል (Strict Mode):' : 'Guided Course File:'} {uploadedMaterial.title}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              void askTutor(
+                isAm
+                  ? `በተጫነው የኮርስ ፋይል ("${uploadedMaterial.title}") መሠረት "${activeTask.title}" (ደረጃ ${currentStepIndex + 1}: ${currentStep?.title || ''}) በአማርኛ በ3D Workshop ውስጥ እንዴት እንደሚሰራ ምራኝ።`
+                  : `Using strictly the uploaded course file "${uploadedMaterial.title}", guide me step-by-step on practicing "${activeTask.title}" (Step ${currentStepIndex + 1}: ${currentStep?.title || ''}) in this 3D Workshop.`,
+                'teach'
+              )
+            }
+            className="mt-2 w-full rounded-md bg-brand-teal px-2.5 py-1.5 text-[11px] font-bold text-slate-950 hover:opacity-95"
+          >
+            {isAm
+              ? 'ከተጫነው ፋይል በአማርኛ 3D መመሪያ ስጠኝ'
+              : 'Guide This 3D Workshop Step from Course File'}
+          </button>
+        </div>
+      )}
 
       {/* Self-Learning Micro-Lesson Card */}
       <div className="rounded-lg border border-slate-800 bg-[#0e1520] p-3 text-xs">

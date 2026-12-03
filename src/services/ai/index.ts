@@ -1,5 +1,11 @@
-import { client, isAppwriteConfigured } from "../../lib/appwrite";
+import {
+  client,
+  isAppwriteConfigured,
+  isLocalFallbackActive,
+  activateLocalFallback,
+} from "../../lib/appwrite";
 import { runLocalDiagnostic } from "../../lib/localStore";
+import { isNetworkError } from "../../lib/isNetworkError";
 import { Functions } from "appwrite";
 import { DiagnosticRequest, DiagnosticResponse } from "../../types";
 
@@ -119,7 +125,7 @@ function validateDiagnosticRequest(request: DiagnosticRequest): { valid: boolean
 function classifyExecutionError(error: any, statusCode?: number): { message: string; status: number } {
   const rawMessage = error?.message || (typeof error === 'string' ? error : '');
   const code = error?.code ?? error?.status ?? statusCode ?? 0;
-  console.error('[diagnostics] execution error', { code, status: statusCode, message: rawMessage });
+  console.warn('[diagnostics] remote execution warning:', { code, status: statusCode, message: rawMessage });
 
   const msg = rawMessage.toLowerCase();
   if (code === 401 || /unauthorized|authentication required|not allowed/.test(msg)) {
@@ -137,6 +143,38 @@ function classifyExecutionError(error: any, statusCode?: number): { message: str
   return { message: 'Something went wrong. Please try again.', status: code || 500 };
 }
 
+async function tryServerOrLocalDiagnostic(request: DiagnosticRequest): Promise<DiagnosticResponse> {
+  if (typeof fetch === 'function' && typeof window !== 'undefined') {
+    try {
+      const res = await fetch('/api/ai/diagnose', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(request),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as Partial<DiagnosticResponse>;
+        if (data && typeof data.summary === 'string' && data.summary.trim()) {
+          return {
+            summary: data.summary.trim(),
+            possibleCauses: toPossibleCauses(data.possibleCauses),
+            recommendedChecks: toRecommendedChecks(data.recommendedChecks),
+            nextSteps: toStringArray(data.nextSteps),
+            safetyNotes: toStringArray(data.safetyNotes),
+            confidence: typeof data.confidence === 'number' ? Math.min(1, Math.max(0, data.confidence)) : 0.78,
+            disclaimer:
+              typeof data.disclaimer === 'string' && data.disclaimer.trim()
+                ? data.disclaimer.trim()
+                : 'Diagnostic disclaimer: AI-generated analysis is for informational purposes only.',
+          };
+        }
+      }
+    } catch {
+      // Server diagnostic proxy unavailable — fall back cleanly to built-in local diagnostic engine
+    }
+  }
+  return runLocalDiagnostic(request);
+}
+
 export const diagnosticService = {
   async analyzeSymptoms(request: DiagnosticRequest): Promise<DiagnosticResponse> {
     const validation = validateDiagnosticRequest(request);
@@ -146,9 +184,10 @@ export const diagnosticService = {
 
     const functionId =
       (import.meta.env.VITE_APPWRITE_DIAGNOSTIC_FUNCTION_ID as string | undefined)?.trim();
-    if (!isAppwriteConfigured || !functionId) {
-      return runLocalDiagnostic(request);
+    if (!isAppwriteConfigured || isLocalFallbackActive() || !functionId) {
+      return tryServerOrLocalDiagnostic(request);
     }
+
     try {
       let execution: any;
       try {
@@ -160,15 +199,27 @@ export const diagnosticService = {
           warningLights: request.warningLights,
         }));
       } catch (error: any) {
-        const { message } = classifyExecutionError(error);
-        throw new Error(message);
+        if (isNetworkError(error)) {
+          activateLocalFallback();
+          console.warn('[diagnostics] Remote function unreachable; switched to diagnostic fallback.');
+          return tryServerOrLocalDiagnostic(request);
+        }
+        const { message, status } = classifyExecutionError(error);
+        if (status === 401) {
+          throw new Error(message);
+        }
+        return tryServerOrLocalDiagnostic(request);
       }
 
       const reply = execution.responseBody ? execution.responseBody : "";
       const statusCode = execution.responseStatusCode ?? 0;
       if (execution.status === 'failed' || (statusCode > 0 && statusCode >= 400)) {
-        const { message } = classifyExecutionError(new Error(''), statusCode);
-        throw new Error(message);
+        if (statusCode === 401) {
+          const { message } = classifyExecutionError(new Error(''), statusCode);
+          throw new Error(message);
+        }
+        console.warn('[diagnostics] Remote execution returned non-OK status; using diagnostic fallback:', statusCode);
+        return tryServerOrLocalDiagnostic(request);
       }
       try {
         const parsed = JSON.parse(reply);
@@ -189,8 +240,11 @@ export const diagnosticService = {
       } catch { /* Not JSON — treat as chat-style reply. */ }
       return toDiagnosticResponse(reply);
     } catch (error) {
-      console.error("[diagnostics] AI service error:", error);
-      throw error instanceof Error ? error : new Error('Something went wrong. Please try again later.');
+      if (error instanceof Error && /not allowed/i.test(error.message)) {
+        throw error;
+      }
+      console.warn("[diagnostics] Remote AI service fallback triggered:", error);
+      return tryServerOrLocalDiagnostic(request);
     }
   },
 };

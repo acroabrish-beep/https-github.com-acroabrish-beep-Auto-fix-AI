@@ -1,4 +1,4 @@
-import { client, account, isAppwriteConfigured } from '../../lib/appwrite';
+import { client, account, isAppwriteConfigured, isLocalFallbackActive } from '../../lib/appwrite';
 import { runLocalChatReply } from '../../lib/localStore';
 import { Functions } from 'appwrite';
 import i18n from '../../lib/i18n';
@@ -62,24 +62,43 @@ export function parseChatResponse(responseBody?: string | null): string | null {
   return null;
 }
 
+export interface ChatUploadedMaterial {
+  id?: string;
+  title: string;
+  courseId?: string;
+  workshopTaskId?: string;
+  extractedText: string;
+}
+
+export interface ChatReplyOptions {
+  language?: 'en' | 'am' | 'om' | 'sid';
+  mode?: 'teach' | 'socratic' | 'diagnose' | 'quiz' | 'self_study';
+  uploadedMaterial?: ChatUploadedMaterial | null;
+  strictDocumentOnly?: boolean;
+  history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+}
+
 async function tryServerOrLocalFallback(
   message: string,
-  systemPrompt?: string
+  systemPrompt?: string,
+  options?: ChatReplyOptions
 ): Promise<string> {
+  const lang = options?.language || (['en', 'am', 'om', 'sid'].includes(i18n.language) ? (i18n.language as 'en' | 'am' | 'om' | 'sid') : 'en');
   if (typeof fetch === 'function' && typeof window !== 'undefined') {
     try {
-      const lang = ['en', 'am', 'om', 'sid'].includes(i18n.language)
-        ? i18n.language
-        : 'en';
-      const promptHint = systemPrompt ? `${systemPrompt}\n\nStudent question: ${message}` : message;
+      const promptHint = systemPrompt && !options?.uploadedMaterial
+        ? `${systemPrompt}\n\nStudent question: ${message}`
+        : message;
       const response = await fetch('/api/ai/teach', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          question: promptHint.slice(0, 2400),
+          question: promptHint.slice(0, 7500),
           language: lang,
-          mode: 'teach',
-          history: [],
+          mode: options?.mode || 'teach',
+          uploadedMaterial: options?.uploadedMaterial || undefined,
+          strictDocumentOnly: options?.strictDocumentOnly ?? Boolean(options?.uploadedMaterial),
+          history: options?.history || [],
         }),
       });
       if (response.ok) {
@@ -92,20 +111,31 @@ async function tryServerOrLocalFallback(
       // Ignore server fallback fetch errors and fall back to built-in offline tutor
     }
   }
-  return runLocalChatReply(message, systemPrompt);
+  return runLocalChatReply(message, systemPrompt, {
+    language: lang,
+    mode: options?.mode,
+    uploadedMaterial: options?.uploadedMaterial,
+    strictDocumentOnly: options?.strictDocumentOnly ?? Boolean(options?.uploadedMaterial),
+  });
 }
 
-export async function generateChatReply(message: string, systemPrompt?: string): Promise<string> {
+export async function generateChatReply(
+  message: string,
+  systemPrompt?: string,
+  options?: ChatReplyOptions
+): Promise<string> {
   const trimmed = message.trim();
   if (!trimmed) {
     return fallbackReply('');
   }
-  if (trimmed.length > 2000) {
+  if (trimmed.length > 4000) {
     return fallbackReply(trimmed.slice(0, 120));
   }
 
-  if (!isAppwriteConfigured || !CHAT_FUNCTION_ID) {
-    return tryServerOrLocalFallback(trimmed, systemPrompt);
+  // When an uploaded instructor PDF/file is active, always route through our document-grounded
+  // server/local tutor pipeline so strictDocumentOnly and Amharic translation work reliably.
+  if (options?.uploadedMaterial || !isAppwriteConfigured || isLocalFallbackActive() || !CHAT_FUNCTION_ID) {
+    return tryServerOrLocalFallback(trimmed, systemPrompt, options);
   }
 
   // Mint a fresh JWT so the chat-ai function can authenticate the caller
@@ -140,7 +170,7 @@ export async function generateChatReply(message: string, systemPrompt?: string):
       code: error?.code ?? error?.status,
       message: error?.message || 'Network unavailable',
     });
-    return tryServerOrLocalFallback(trimmed, systemPrompt);
+    return tryServerOrLocalFallback(trimmed, systemPrompt, options);
   }
 
   const statusCode = execution.responseStatusCode ?? 0;
@@ -159,7 +189,7 @@ export async function generateChatReply(message: string, systemPrompt?: string):
       console.warn('[chat-ai] Remote function unavailable; using built-in tutor fallback:', {
         status: statusCode,
       });
-      return tryServerOrLocalFallback(trimmed, systemPrompt);
+      return tryServerOrLocalFallback(trimmed, systemPrompt, options);
     }
     throw new Error(serverMessage || 'Something went wrong. Please try again.');
   }
@@ -172,5 +202,5 @@ export async function generateChatReply(message: string, systemPrompt?: string):
   }
 
   console.warn('[chat-ai] Unexpected response:', execution.status, execution.responseStatusCode);
-  return tryServerOrLocalFallback(trimmed, systemPrompt);
+  return tryServerOrLocalFallback(trimmed, systemPrompt, options);
 }

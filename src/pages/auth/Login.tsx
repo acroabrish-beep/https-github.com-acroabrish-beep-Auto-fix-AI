@@ -89,7 +89,7 @@ export const Login = () => {
       const userProfile = currentUser ? await profilesService.getProfile(currentUser.$id) : null;
       navigate(getRolePath(userProfile?.role), { replace: true });
     } catch (err: unknown) {
-      console.error('Login failed:', err);
+      console.warn('Login failed:', err);
 
       if (isNetworkError(err)) {
         setError(t('auth.network_error'));
@@ -98,7 +98,7 @@ export const Login = () => {
         setError(message || t('auth.invalid_credentials'));
       }
     } finally {
-      // Always runs â€” resolved, rejected, or timed out.
+      // Always runs — resolved, rejected, or timed out.
       setIsLoading(false);
     }
   };

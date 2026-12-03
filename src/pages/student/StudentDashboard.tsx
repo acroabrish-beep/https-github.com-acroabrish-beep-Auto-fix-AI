@@ -98,12 +98,22 @@ export const StudentDashboard: React.FC = () => {
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const recognitionRef = useRef<any>(null);
 
-  // AI Study Tutor state
+  // AI Study Tutor & Strict Document Grounding state
+  const [aiLang, setAiLang] = useState<'en' | 'am' | 'om' | 'sid'>(() =>
+    ['en', 'am', 'om', 'sid'].includes(i18n.language) ? (i18n.language as 'en' | 'am' | 'om' | 'sid') : 'en'
+  );
+  const [activeStudyMaterial, setActiveStudyMaterial] = useState<(CourseMaterial & { extractedText: string }) | null>(null);
+  const [openingTutorMatId, setOpeningTutorMatId] = useState<string | null>(null);
   const [studyMaterialId, setStudyMaterialId] = useState<string | null>(null);
   const [studyAction, setStudyAction] = useState<'explain' | 'summarize' | 'practice' | null>(null);
   const [studyLoading, setStudyLoading] = useState(false);
   const [studyResult, setStudyResult] = useState<string | null>(null);
   const [studyError, setStudyError] = useState<string | null>(null);
+
+  const handleSwitchAiLang = (lang: 'en' | 'am' | 'om' | 'sid') => {
+    setAiLang(lang);
+    i18n.changeLanguage(lang);
+  };
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -395,6 +405,59 @@ export const StudentDashboard: React.FC = () => {
     recognition.start();
   };
 
+  const getWorkshopUrlForMaterial = (material: CourseMaterial) => {
+    const params = new URLSearchParams({
+      materialId: material.$id,
+      courseId: material.courseId || '',
+      lang: aiLang,
+    });
+    const basePath = material.workshopTaskId ? `/workshop/${material.workshopTaskId}` : '/workshop';
+    return `${basePath}?${params.toString()}`;
+  };
+
+  const openMaterialInAiTutor = async (material: CourseMaterial) => {
+    setOpeningTutorMatId(material.$id);
+    setChatError(null);
+    try {
+      const extracted = (
+        material.extractedText ||
+        (await extractPdfText(material.$id, material.fileId, BUCKETS.COURSE_MATERIALS))
+      ).trim();
+      const grounded = {
+        ...material,
+        extractedText: extracted || `${material.title}\n${material.description || ''}`,
+      };
+      setActiveStudyMaterial(grounded);
+      setActiveTab('tutor');
+      const introPrompt =
+        aiLang === 'am'
+          ? `ይህን የአስተማሪ ፋይል ("${material.title}") በአማርኛ በጥብቅ ከፋይሉ ብቻ አብራራልኝ።`
+          : `Summarize the key steps and concepts strictly from "${material.title}".`;
+      setChatMessages([
+        {
+          id: `doc-intro-${Date.now()}`,
+          role: 'assistant',
+          content: await generateChatReply(introPrompt, undefined, {
+            language: aiLang,
+            mode: 'teach',
+            uploadedMaterial: {
+              id: grounded.$id,
+              title: grounded.title,
+              courseId: grounded.courseId,
+              workshopTaskId: grounded.workshopTaskId,
+              extractedText: grounded.extractedText,
+            },
+            strictDocumentOnly: true,
+          }),
+        },
+      ]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load course file into AI Tutor.');
+    } finally {
+      setOpeningTutorMatId(null);
+    }
+  };
+
   const handleSendTutorMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     const text = chatInput.trim();
@@ -409,7 +472,27 @@ export const StudentDashboard: React.FC = () => {
     ]);
 
     try {
-      const reply = await generateChatReply(text, 'You are a TVET tutor. Help the student learn.');
+      const reply = await generateChatReply(
+        text,
+        activeStudyMaterial
+          ? `Strictly teach from uploaded instructor course document "${activeStudyMaterial.title}" in ${aiLang === 'am' ? 'Amharic (አማርኛ)' : 'English'}.`
+          : `You are a TVET automotive instructor. Respond in ${aiLang === 'am' ? 'Amharic (አማርኛ)' : 'English'}.`,
+        {
+          language: aiLang,
+          mode: 'teach',
+          uploadedMaterial: activeStudyMaterial
+            ? {
+                id: activeStudyMaterial.$id,
+                title: activeStudyMaterial.title,
+                courseId: activeStudyMaterial.courseId,
+                workshopTaskId: activeStudyMaterial.workshopTaskId,
+                extractedText: activeStudyMaterial.extractedText,
+              }
+            : null,
+          strictDocumentOnly: Boolean(activeStudyMaterial),
+          history: chatMessages.slice(-6).map((m) => ({ role: m.role, content: m.content })),
+        }
+      );
       setChatMessages((prev) => [
         ...prev,
         { id: `local-${Date.now()}-ai`, role: 'assistant', content: reply },
@@ -430,19 +513,42 @@ export const StudentDashboard: React.FC = () => {
     setStudyError(null);
 
     try {
-      const extractedText = (await extractPdfText(material.$id, material.fileId, BUCKETS.COURSE_MATERIALS)).trim();
+      const extractedText = (
+        material.extractedText ||
+        (await extractPdfText(material.$id, material.fileId, BUCKETS.COURSE_MATERIALS))
+      ).trim();
 
       if (!extractedText) {
         throw new Error('The document contains no extractable text.');
       }
 
       const promptByAction = {
-        explain: `Explain the following document in clear, educational language for a student. Use only the provided document text.\n\nDocument title: ${material.title}\n\nDocument text:\n${extractedText.slice(0, 12000)}`,
-        summarize: `Summarize the key points of the following document for a student. Use only the provided document text.\n\nDocument title: ${material.title}\n\nDocument text:\n${extractedText.slice(0, 12000)}`,
-        practice: `Generate 3 practice questions with answers and brief explanations based only on the following document text.\n\nDocument title: ${material.title}\n\nDocument text:\n${extractedText.slice(0, 12000)}`,
+        explain:
+          aiLang === 'am'
+            ? `ይህን የአስተማሪ ፋይል ("${material.title}") በአማርኛ በጥብቅ ከተጫነው ሰነድ ብቻ አብራራ።`
+            : `Explain the uploaded document "${material.title}" clearly step-by-step using only the provided document text.`,
+        summarize:
+          aiLang === 'am'
+            ? `የ"${material.title}" ዋና ዋና ነጥቦችን በአማርኛ አሳጥረህ አቅርብ።`
+            : `Summarize the key points of "${material.title}" using only the provided document text.`,
+        practice:
+          aiLang === 'am'
+            ? `ከ"${material.title}" ሰነድ ብቻ 3 የተግባር ጥያቄዎችን ከመልሶቻቸው ጋር በአማርኛ አዘጋጅ።`
+            : `Generate 3 practice questions with answers and brief explanations based strictly on "${material.title}".`,
       };
 
-      const reply = await generateChatReply(promptByAction[action]);
+      const reply = await generateChatReply(promptByAction[action], undefined, {
+        language: aiLang,
+        mode: action === 'practice' ? 'quiz' : 'teach',
+        uploadedMaterial: {
+          id: material.$id,
+          title: material.title,
+          courseId: material.courseId,
+          workshopTaskId: material.workshopTaskId,
+          extractedText,
+        },
+        strictDocumentOnly: true,
+      });
       setStudyResult(reply);
     } catch (err) {
       setStudyError(err instanceof Error ? err.message : 'Failed to analyze the document.');
@@ -516,6 +622,26 @@ export const StudentDashboard: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-3">
+            <div className="inline-flex items-center rounded-xl border border-slate-700 bg-slate-900 p-0.5 text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => handleSwitchAiLang('en')}
+                className={`rounded-lg px-2.5 py-1 transition-colors ${
+                  aiLang === 'en' ? 'bg-brand-teal text-slate-950' : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                English
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchAiLang('am')}
+                className={`rounded-lg px-2.5 py-1 transition-colors ${
+                  aiLang === 'am' ? 'bg-brand-teal text-slate-950' : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                አማርኛ
+              </button>
+            </div>
             <WorkflowFeedControl
               connected={connected}
               events={events}
@@ -635,7 +761,14 @@ export const StudentDashboard: React.FC = () => {
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => navigate('/workshop')}
+                                  onClick={() => {
+                                    const courseMat = materials.find((m) => m.courseId === course.$id);
+                                    if (courseMat) {
+                                      navigate(getWorkshopUrlForMaterial(courseMat));
+                                    } else {
+                                      navigate(`/workshop?courseId=${encodeURIComponent(course.$id)}&lang=${aiLang}`);
+                                    }
+                                  }}
                                   className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800"
                                 >
                                   <Wrench className="h-3.5 w-3.5" />
@@ -717,12 +850,33 @@ export const StudentDashboard: React.FC = () => {
                                   className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50"
                                 >
                                   {action === 'explain'
-                                    ? 'Explain'
+                                    ? aiLang === 'am' ? 'አብራራ (Explain)' : 'Explain'
                                     : action === 'summarize'
-                                    ? 'Summarize'
-                                    : 'Practice Questions'}
+                                    ? aiLang === 'am' ? 'ማጠቃለያ (Summarize)' : 'Summarize'
+                                    : aiLang === 'am' ? 'የልምምድ ጥያቄዎች' : 'Practice Questions'}
                                 </button>
                               ))}
+                              <button
+                                type="button"
+                                disabled={openingTutorMatId === material.$id}
+                                onClick={() => openMaterialInAiTutor(material)}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-brand-teal/40 bg-brand-teal/10 px-3 py-2 text-xs font-semibold text-brand-teal hover:bg-brand-teal/20 disabled:opacity-50"
+                              >
+                                {openingTutorMatId === material.$id ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <Bot className="h-3.5 w-3.5" />
+                                )}
+                                {aiLang === 'am' ? 'AI አሰልጣኝ (በዚህ ፋይል ብቻ)' : 'Ask AI Tutor (Strictly This File)'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => navigate(getWorkshopUrlForMaterial(material))}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-xs font-semibold text-sky-300 hover:bg-sky-500/20"
+                              >
+                                <Wrench className="h-3.5 w-3.5" />
+                                {aiLang === 'am' ? 'በ3D Workshop ተለማመድ (AI መሪ)' : 'Practice in 3D Workshop (AI Guided)'}
+                              </button>
                             </div>
 
                             {studyMaterialId === material.$id && (studyLoading || studyResult || studyError) && (
@@ -929,11 +1083,48 @@ export const StudentDashboard: React.FC = () => {
 
               {activeTab === 'tutor' && (
                 <div className="flex h-[600px] flex-col rounded-2xl border border-slate-800 bg-slate-900">
-                  <div className="border-b border-slate-800 px-6 py-4">
-                    <h3 className="text-lg font-bold">AI Tutor</h3>
-                    <p className="text-xs text-slate-400">
-                      Ask questions about your courses and learning modules.
-                    </p>
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-6 py-4">
+                    <div>
+                      <h3 className="text-lg font-bold">AI Tutor</h3>
+                      <p className="text-xs text-slate-400">
+                        {activeStudyMaterial
+                          ? `Strict Course File Mode: "${activeStudyMaterial.title}" • Output in ${aiLang === 'am' ? 'Amharic (አማርኛ)' : 'English'}`
+                          : 'Select an instructor course file below or ask a question in English or Amharic.'}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {materials.length > 0 && (
+                        <select
+                          value={activeStudyMaterial?.$id || ''}
+                          onChange={(e) => {
+                            const mat = materials.find((m) => m.$id === e.target.value);
+                            if (mat) {
+                              openMaterialInAiTutor(mat);
+                            } else {
+                              setActiveStudyMaterial(null);
+                            }
+                          }}
+                          className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 focus:outline-none focus:ring-2 focus:ring-brand-teal"
+                        >
+                          <option value="">General TVET Tutor (No File Lock)</option>
+                          {materials.map((m) => (
+                            <option key={m.$id} value={m.$id}>
+                              File: {m.title}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      {activeStudyMaterial && (
+                        <button
+                          type="button"
+                          onClick={() => navigate(getWorkshopUrlForMaterial(activeStudyMaterial))}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-brand-teal px-3 py-1.5 text-xs font-bold text-slate-950"
+                        >
+                          <Wrench className="h-3.5 w-3.5" />
+                          3D Workshop
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   <div className="flex-1 space-y-4 overflow-y-auto p-6">

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   Activity,
@@ -29,6 +29,9 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { labService } from '../services/lab/labService';
+import { listCourseMaterials } from '../services/ai/courseMaterials';
+import { extractPdfText } from '../services/ai/pdfExtract';
+import type { ChatUploadedMaterial } from '../services/ai/chat';
 import type { LabAttemptInput } from '../types';
 import {
   FAULT_SCENARIOS,
@@ -190,12 +193,17 @@ function mapInjectedComponentsToFaults(injected: Set<ComponentId>): CircuitFault
 
 export const WorkshopEmulator: React.FC = () => {
   const { taskId } = useParams<{ taskId?: string }>();
+  const [searchParams] = useSearchParams();
+  const materialIdParam = searchParams.get('materialId') || '';
+  const courseIdParam = searchParams.get('courseId') || '';
+  const urlLangParam = searchParams.get('lang') || '';
   const { t, i18n } = useTranslation();
   const { user, profile } = useAuth();
 
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<CarWorkshopScene | null>(null);
   const rpmAnimRef = useRef<number | null>(null);
+  const [activeCourseMaterial, setActiveCourseMaterial] = useState<ChatUploadedMaterial | null>(null);
 
   // Trade selection (modular multi-trade registry)
   const [activeTrade, setActiveTrade] = useState<TradeId>('automotive');
@@ -1645,6 +1653,76 @@ export const WorkshopEmulator: React.FC = () => {
     ? i18n.language
     : 'en') as 'en' | 'am' | 'om' | 'sid';
 
+  useEffect(() => {
+    if (urlLangParam && ['en', 'am', 'om', 'sid'].includes(urlLangParam) && i18n.language !== urlLangParam) {
+      void i18n.changeLanguage(urlLangParam);
+    }
+  }, [i18n, urlLangParam]);
+
+  useEffect(() => {
+    if (!materialIdParam && !courseIdParam) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const list = await listCourseMaterials(
+          courseIdParam ? { courseId: courseIdParam } : {}
+        );
+        const match =
+          (materialIdParam && list.find((m) => m.$id === materialIdParam)) ||
+          (courseIdParam && list.find((m) => m.courseId === courseIdParam)) ||
+          list[0];
+        if (!match || cancelled) return;
+
+        const extracted = (
+          match.extractedText ||
+          (await extractPdfText(match.$id, match.fileId, match.bucketId))
+        ).trim();
+        if (cancelled) return;
+
+        const materialContext: ChatUploadedMaterial = {
+          id: match.$id,
+          title: match.title,
+          courseId: match.courseId,
+          workshopTaskId: match.workshopTaskId,
+          extractedText: extracted || `${match.title}\n${match.description || ''}`,
+        };
+        setActiveCourseMaterial(materialContext);
+
+        // If user arrived via /workshop without explicit :taskId, select linked or keyword-matched 3D task
+        if (!taskId) {
+          let suggestedTaskId = match.workshopTaskId || '';
+          if (!suggestedTaskId) {
+            const haystack = `${match.title} ${match.description || ''} ${extracted.slice(0, 600)}`.toLowerCase();
+            if (/brake|pad|caliper|rotor/.test(haystack)) suggestedTaskId = 'brake-pads';
+            else if (/battery|alternator|charging|starter|volt|ohm|multimeter/.test(haystack)) suggestedTaskId = 'battery-service';
+            else if (/overheat|thermostat|coolant|radiator/.test(haystack)) suggestedTaskId = 'overheating-diag';
+            else if (/spark|misfire|coil|ignition/.test(haystack)) suggestedTaskId = 'spark-plugs';
+            else if (/fuel|injector|ckp|sensor|ecu|ecm/.test(haystack)) suggestedTaskId = 'ems-no-start-fuel';
+            else if (/oil|lubrication|filter/.test(haystack)) suggestedTaskId = 'oil-change';
+          }
+          if (suggestedTaskId && PRACTICAL_TASKS.some((p) => p.id === suggestedTaskId)) {
+            setActiveTaskId(suggestedTaskId);
+          }
+        }
+
+        setRightTab('ai');
+        setQueuedTutorPrompt({
+          id: Date.now(),
+          mode: 'teach',
+          text:
+            (urlLangParam || i18n.language) === 'am'
+              ? `ይህን የተጫነ የአስተማሪ ፋይል ("${match.title}") መሠረት በማድረግ በ3D Workshop ውስጥ ደረጃ በደረጃ በአማርኛ ምራኝ።`
+              : `Guide me step-by-step in the 3D Workshop strictly using the uploaded course file "${match.title}".`,
+        });
+      } catch {
+        // Ignore non-fatal course context loading errors
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [courseIdParam, i18n.language, materialIdParam, taskId, urlLangParam]);
+
   const hoveredName = hoveredComponentId
     ? WORKSHOP_COMPONENTS[hoveredComponentId]?.name
     : null;
@@ -1890,6 +1968,24 @@ export const WorkshopEmulator: React.FC = () => {
                       STEP {currentStepIndex + 1}/{activeTask.steps.length}
                     </span>{' '}
                     <span className="text-slate-300">— {currentStep.title}</span>
+                  </div>
+                )}
+
+                {activeCourseMaterial && (
+                  <div className="pointer-events-auto flex max-w-md items-center gap-2 rounded-lg border border-brand-teal/40 bg-[#0e1520]/95 px-3 py-1.5 text-xs text-brand-teal shadow-lg">
+                    <span className="truncate font-semibold">
+                      Course File: {activeCourseMaterial.title}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFocusMode(false);
+                        setRightTab('ai');
+                      }}
+                      className="shrink-0 rounded bg-brand-teal px-2 py-0.5 text-[10px] font-bold text-slate-950"
+                    >
+                      AI Guide
+                    </button>
                   </div>
                 )}
               </div>
@@ -2170,6 +2266,7 @@ export const WorkshopEmulator: React.FC = () => {
                     liftRaised={liftRaised}
                     hoodOpen={hoodOpen}
                     language={langCode}
+                    uploadedMaterial={activeCourseMaterial}
                     progress={progress}
                     onQuizComplete={(tId, qScore) => {
                       setProgress((prev) => {
@@ -2231,6 +2328,7 @@ export const WorkshopEmulator: React.FC = () => {
                   liftRaised={liftRaised}
                   hoodOpen={hoodOpen}
                   language={langCode}
+                  uploadedMaterial={activeCourseMaterial}
                   progress={progress}
                   onQuizComplete={(tId, qScore) => {
                     setProgress((prev) => {

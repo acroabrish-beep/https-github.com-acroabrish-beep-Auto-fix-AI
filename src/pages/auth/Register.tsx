@@ -77,7 +77,7 @@ export const Register = () => {
       await refreshUser();
       navigate('/dashboard');
     } catch (err: unknown) {
-      console.error('Registration failed:', err);
+      console.warn('Registration failed:', err);
 
       if (isNetworkError(err)) {
         setError(t('auth.network_error'));

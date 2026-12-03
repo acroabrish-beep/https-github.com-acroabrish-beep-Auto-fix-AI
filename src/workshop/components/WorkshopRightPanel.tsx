@@ -42,6 +42,7 @@ import type {
   WorkshopProgressRecord,
 } from '../trades/types';
 import { AITutorDrawer } from './AITutorDrawer';
+import type { ChatUploadedMaterial } from '../../services/ai/chat';
 
 export type RightPanelTab = 'practice' | 'inspector' | 'ai' | 'quiz';
 
@@ -152,6 +153,7 @@ interface WorkshopRightPanelProps {
   liftRaised: boolean;
   hoodOpen: boolean;
   language: 'en' | 'am' | 'om' | 'sid';
+  uploadedMaterial?: ChatUploadedMaterial | null;
   progress: WorkshopProgressRecord;
   onQuizComplete: (taskId: string, quizScore: number) => void;
   onOpenCertificate: () => void;
@@ -195,6 +197,7 @@ export const WorkshopRightPanel: React.FC<WorkshopRightPanelProps> = ({
   liftRaised,
   hoodOpen,
   language,
+  uploadedMaterial = null,
   progress,
   onQuizComplete,
   onOpenCertificate,
@@ -958,6 +961,7 @@ export const WorkshopRightPanel: React.FC<WorkshopRightPanelProps> = ({
             hoodOpen={hoodOpen}
             removedComponents={removedComponents as unknown as Set<string>}
             language={language}
+            uploadedMaterial={uploadedMaterial}
           />
         )}
 

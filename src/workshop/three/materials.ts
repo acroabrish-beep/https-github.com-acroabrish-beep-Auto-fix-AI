@@ -5,6 +5,7 @@ export interface WorkshopMaterials {
   carPaint: THREE.MeshPhysicalMaterial;
   carPaintGhost: THREE.MeshPhysicalMaterial;
   windowGlass: THREE.MeshPhysicalMaterial;
+  ceramicFrit: THREE.MeshStandardMaterial;
   darkTrim: THREE.MeshStandardMaterial;
   glossTrim: THREE.MeshPhysicalMaterial;
   chrome: THREE.MeshStandardMaterial;
@@ -56,11 +57,14 @@ export function createWorkshopMaterials(
   isSoftwareGl: boolean
 ): WorkshopMaterials {
   const carPaint = new THREE.MeshPhysicalMaterial({
-    color: 0x164a78,
-    metalness: 0.78,
-    roughness: 0.2,
+    color: 0x164c7d,
+    metalness: 0.82,
+    roughness: 0.16,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.06,
+    clearcoatRoughness: 0.045,
+    envMapIntensity: 1.38,
+    bumpMap: textures.paintFlakeBump,
+    bumpScale: 0.0008,
   });
 
   const carPaintGhost = new THREE.MeshPhysicalMaterial({
@@ -74,15 +78,24 @@ export function createWorkshopMaterials(
   });
 
   const windowGlass = new THREE.MeshPhysicalMaterial({
-    color: 0x9bd0e8,
-    metalness: 0.05,
-    roughness: 0.05,
+    color: 0x6ea8c7,
+    metalness: 0.06,
+    roughness: 0.04,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.03,
+    envMapIntensity: 1.45,
     transmission: isSoftwareGl ? 0 : 0.72,
     transparent: true,
-    opacity: isSoftwareGl ? 0.34 : 0.88,
+    opacity: isSoftwareGl ? 0.38 : 0.88,
     ior: 1.5,
     thickness: 0.14,
     depthWrite: false,
+  });
+
+  const ceramicFrit = new THREE.MeshStandardMaterial({
+    color: 0x0b0f16,
+    metalness: 0.12,
+    roughness: 0.32,
   });
 
   const darkTrim = new THREE.MeshStandardMaterial({
@@ -380,6 +393,7 @@ export function createWorkshopMaterials(
     carPaint,
     carPaintGhost,
     windowGlass,
+    ceramicFrit,
     darkTrim,
     glossTrim,
     chrome,
@@ -429,6 +443,7 @@ export function createWorkshopMaterials(
     carPaint,
     carPaintGhost,
     windowGlass,
+    ceramicFrit,
     darkTrim,
     glossTrim,
     chrome,
