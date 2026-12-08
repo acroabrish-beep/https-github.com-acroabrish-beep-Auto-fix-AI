@@ -36,6 +36,7 @@ import { GlobalDashboard } from './pages/admin/GlobalDashboard';
 import { SchoolDashboard } from './pages/school-admin/SchoolDashboard';
 import { DepartmentAdminDashboard } from './pages/department-admin/DepartmentAdminDashboard';
 import { InstructorDashboard } from './pages/instructor/InstructorDashboard';
+import { InstructorStudio } from './pages/instructor/InstructorStudio';
 import { StudentDashboard } from './pages/student/StudentDashboard';
 import { GarageDashboard } from './pages/garage-admin/GarageDashboard';
 import { MechanicDashboard } from './pages/mechanic/MechanicDashboard';
@@ -257,6 +258,9 @@ function App() {
             </ProtectedRoute>
           }
         />
+        {/* Instructor Studio is public in the prototype so course documents can be
+            turned into workshop exercises without requiring a hosted account. */}
+        <Route path="/instructor/studio" element={<InstructorStudio />} />
         <Route
           path="/instructor/*"
           element={

@@ -1,13 +1,43 @@
 import React from 'react';
-import { Award, CheckCircle2, Printer, X } from 'lucide-react';
+import { Award, CheckCircle2, Download, Printer, X } from 'lucide-react';
 import { PRACTICAL_TASKS } from '../trades/automotiveData';
-import type { WorkshopProgressRecord } from '../trades/types';
+import type { PracticalTask, WorkshopProgressRecord } from '../trades/types';
 
 interface CertificateModalProps {
   open: boolean;
   onClose: () => void;
   studentName: string;
   progress: WorkshopProgressRecord;
+  /** Built-in plus instructor-generated tasks. */
+  tasks?: PracticalTask[];
+}
+
+const CERT_WIDTH = 1600;
+const CERT_HEIGHT = 1130;
+
+function wrapCanvasText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  maxWidth: number,
+  lineHeight: number
+): number {
+  const words = text.split(/\s+/);
+  let line = '';
+  let cursorY = y;
+  for (const word of words) {
+    const candidate = line ? `${line} ${word}` : word;
+    if (ctx.measureText(candidate).width > maxWidth && line) {
+      ctx.fillText(line, x, cursorY);
+      line = word;
+      cursorY += lineHeight;
+    } else {
+      line = candidate;
+    }
+  }
+  if (line) ctx.fillText(line, x, cursorY);
+  return cursorY;
 }
 
 export const CertificateModal: React.FC<CertificateModalProps> = ({
@@ -15,20 +45,149 @@ export const CertificateModal: React.FC<CertificateModalProps> = ({
   onClose,
   studentName,
   progress,
+  tasks,
 }) => {
   if (!open) return null;
 
-  const completedTasks = PRACTICAL_TASKS.filter((t) =>
-    progress.completedTaskIds.includes(t.id)
+  const allTasks = tasks && tasks.length > 0 ? tasks : PRACTICAL_TASKS;
+  const completedTasks = allTasks.filter((task) =>
+    progress.completedTaskIds.includes(task.id)
   );
   const averageScore = completedTasks.length
     ? Math.round(
         completedTasks.reduce(
-          (sum, t) => sum + (progress.bestScores[t.id] ?? 100),
+          (sum, task) => sum + (progress.bestScores[task.id] ?? 100),
           0
         ) / completedTasks.length
       )
     : 0;
+
+  const displayName = studentName || 'Automotive TVET Trainee';
+  const issuedDate = new Date().toLocaleDateString();
+
+  const handleDownload = () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = CERT_WIDTH;
+    canvas.height = CERT_HEIGHT;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    // Background + double border
+    ctx.fillStyle = '#0b111b';
+    ctx.fillRect(0, 0, CERT_WIDTH, CERT_HEIGHT);
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(44, 44, CERT_WIDTH - 88, CERT_HEIGHT - 88);
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.45)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(66, 66, CERT_WIDTH - 132, CERT_HEIGHT - 132);
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#22d3ee';
+    ctx.font = 'bold 26px Inter, Arial, sans-serif';
+    ctx.fillText('AUTOFIX AI • TVET VIRTUAL WORKSHOP', CERT_WIDTH / 2, 160);
+
+    ctx.fillStyle = '#fbbf24';
+    ctx.font = 'bold 56px Inter, Arial, sans-serif';
+    ctx.fillText('Certificate of Practical Competence', CERT_WIDTH / 2, 258);
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '22px Inter, Arial, sans-serif';
+    ctx.fillText('This certifies that', CERT_WIDTH / 2, 330);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 70px Inter, Arial, sans-serif';
+    ctx.fillText(displayName, CERT_WIDTH / 2, 430);
+
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = '24px Inter, Arial, sans-serif';
+    wrapCanvasText(
+      ctx,
+      'has successfully completed hands-on 3D workshop procedures in Automotive Mechanics & Diagnostics, including tool selection, component inspection, measurement and fault diagnosis.',
+      CERT_WIDTH / 2,
+      505,
+      CERT_WIDTH - 300,
+      36
+    );
+
+    // Stats row
+    const stats: Array<[string, string]> = [
+      ['PRACTICALS PASSED', `${completedTasks.length} / ${allTasks.length}`],
+      ['PRACTICAL AVERAGE', `${averageScore}%`],
+      ['ISSUED DATE', issuedDate],
+    ];
+    const boxWidth = 360;
+    const gap = 40;
+    const startX = (CERT_WIDTH - (stats.length * boxWidth + (stats.length - 1) * gap)) / 2;
+    stats.forEach(([label, value], index) => {
+      const x = startX + index * (boxWidth + gap);
+      ctx.fillStyle = '#111927';
+      ctx.fillRect(x, 590, boxWidth, 110);
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x, 590, boxWidth, 110);
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = 'bold 16px Inter, Arial, sans-serif';
+      ctx.fillText(label, x + boxWidth / 2, 628);
+      ctx.fillStyle = index === 1 ? '#22d3ee' : index === 0 ? '#34d399' : '#ffffff';
+      ctx.font = 'bold 32px Inter, Arial, sans-serif';
+      ctx.fillText(value, x + boxWidth / 2, 672);
+    });
+
+    // Verified competencies (two columns)
+    if (completedTasks.length > 0) {
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = 'bold 20px Inter, Arial, sans-serif';
+      ctx.fillText('VERIFIED COMPETENCIES', 130, 770);
+      ctx.font = '20px Inter, Arial, sans-serif';
+      const half = Math.ceil(completedTasks.length / 2);
+      completedTasks.slice(0, 12).forEach((task, index) => {
+        const column = index < half ? 0 : 1;
+        const row = index < half ? index : index - half;
+        const x = 150 + column * 700;
+        const y = 810 + row * 36;
+        ctx.fillStyle = '#34d399';
+        ctx.fillText('✓', x, y);
+        ctx.fillStyle = '#e2e8f0';
+        ctx.fillText(task.title.slice(0, 52), x + 28, y);
+      });
+    }
+
+    // Footer
+    ctx.textAlign = 'center';
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(250, 1010);
+    ctx.lineTo(650, 1010);
+    ctx.moveTo(950, 1010);
+    ctx.lineTo(1350, 1010);
+    ctx.stroke();
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = '20px Inter, Arial, sans-serif';
+    ctx.fillText('Workshop Instructor', 450, 1042);
+    ctx.fillText('TVET Assessment Office', 1150, 1042);
+    ctx.fillStyle = '#64748b';
+    ctx.font = '16px Inter, Arial, sans-serif';
+    ctx.fillText(
+      'Simulated training credential • AutoFix AI Virtual TVET Workshop',
+      CERT_WIDTH / 2,
+      1080
+    );
+
+    canvas.toBlob((blob) => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `AutoFix-AI-TVET-Certificate-${new Date().toISOString().slice(0, 10)}.png`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    }, 'image/png');
+  };
 
   return (
     <div
@@ -58,7 +217,7 @@ export const CertificateModal: React.FC<CertificateModalProps> = ({
             Certificate of Practical Competence
           </p>
           <h2 id="cert-title" className="mt-3 text-2xl font-bold text-white">
-            {studentName || 'Automotive TVET Trainee'}
+            {displayName}
           </h2>
           <p className="mt-2 text-sm text-slate-300">
             Has successfully completed hands-on 3D workshop procedures in{' '}
@@ -69,7 +228,7 @@ export const CertificateModal: React.FC<CertificateModalProps> = ({
             <div>
               <p className="text-slate-400">Practicals Passed</p>
               <p className="mt-1 font-mono text-lg font-bold tabular-nums text-emerald-300">
-                {completedTasks.length} / {PRACTICAL_TASKS.length}
+                {completedTasks.length} / {allTasks.length}
               </p>
             </div>
             <div>
@@ -81,7 +240,7 @@ export const CertificateModal: React.FC<CertificateModalProps> = ({
             <div>
               <p className="text-slate-400">Issued Date</p>
               <p className="mt-1 font-mono text-sm font-semibold tabular-nums text-white">
-                {new Date().toLocaleDateString()}
+                {issuedDate}
               </p>
             </div>
           </div>
@@ -102,6 +261,13 @@ export const CertificateModal: React.FC<CertificateModalProps> = ({
         </div>
 
         <div className="mt-5 flex justify-end gap-3">
+          <button
+            type="button"
+            onClick={handleDownload}
+            className="flex items-center gap-2 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-4 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25"
+          >
+            <Download className="h-4 w-4" /> Download PNG
+          </button>
           <button
             type="button"
             onClick={() => window.print()}

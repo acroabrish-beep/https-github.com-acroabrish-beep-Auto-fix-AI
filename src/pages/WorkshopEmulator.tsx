@@ -10,6 +10,7 @@ import {
   Flame,
   Fuel,
   Gauge,
+  GraduationCap,
   Hammer,
   Hand,
   Maximize2,
@@ -80,8 +81,15 @@ import {
 import { MeasurementToolPanel } from '../workshop/components/MeasurementToolPanel';
 import { DiagnosticDashboardModal } from '../workshop/components/DiagnosticDashboardModal';
 import { CertificateModal } from '../workshop/components/CertificateModal';
+import { LanguageSwitcher } from '../components/layout/LanguageSwitcher';
 import { CircuitDiagramPanel } from '../workshop/components/CircuitDiagramPanel';
 import { OscilloscopeModal } from '../workshop/components/OscilloscopeModal';
+import {
+  loadCustomExercises,
+  subscribeToCustomExercises,
+} from '../workshop/training/exerciseStore';
+import type { WorkshopExercise } from '../workshop/training/exerciseSchema';
+import { evaluateDtcClearGate } from '../workshop/training/dtcClearGate';
 
 const PROGRESS_STORAGE_KEY = 'autofix_workshop_progress_v1';
 
@@ -208,13 +216,22 @@ export const WorkshopEmulator: React.FC = () => {
   // Trade selection (modular multi-trade registry)
   const [activeTrade, setActiveTrade] = useState<TradeId>('automotive');
 
+  // Instructor-generated exercises are merged with the built-in curriculum.
+  const [customExercises, setCustomExercises] = useState<WorkshopExercise[]>(() =>
+    loadCustomExercises()
+  );
+  const allTasks = useMemo(
+    () => [...PRACTICAL_TASKS, ...customExercises],
+    [customExercises]
+  );
+
   // Task & practical workflow state
   const initialTask =
-    PRACTICAL_TASKS.find((tsk) => tsk.id === taskId) || PRACTICAL_TASKS[0];
+    allTasks.find((tsk) => tsk.id === taskId) || allTasks[0];
   const [activeTaskId, setActiveTaskId] = useState<string>(initialTask.id);
   const activeTask = useMemo(
-    () => PRACTICAL_TASKS.find((tsk) => tsk.id === activeTaskId) || PRACTICAL_TASKS[0],
-    [activeTaskId]
+    () => allTasks.find((tsk) => tsk.id === activeTaskId) || allTasks[0],
+    [activeTaskId, allTasks]
   );
 
   const [currentStepIndex, setCurrentStepIndex] = useState(0);
@@ -1159,7 +1176,7 @@ export const WorkshopEmulator: React.FC = () => {
   }, [telemetry.rpm, telemetry.coolantTemp, faultScenario, muted]);
 
   const handleSelectTask = useCallback((nextId: string) => {
-    const found = PRACTICAL_TASKS.find((tsk) => tsk.id === nextId);
+    const found = allTasks.find((tsk) => tsk.id === nextId);
     if (!found) return;
     const scenario = found.linkedFaultScenario || 'healthy';
     setActiveTaskId(found.id);
@@ -1188,7 +1205,7 @@ export const WorkshopEmulator: React.FC = () => {
     setEngineRunning(!NO_START_SCENARIOS.has(scenario));
     setFaultScenario(scenario);
     sceneRef.current?.setCameraPreset(found.recommendedCamera);
-  }, []);
+  }, [allTasks]);
 
   const handleResetTask = useCallback(() => {
     handleSelectTask(activeTask.id);
@@ -1406,19 +1423,16 @@ export const WorkshopEmulator: React.FC = () => {
   }, [activeTool, blackProbeNode, multimeterMode, redProbeNode, selectedComponentId, takeMeasurement]);
 
   const handleClearDtcs = useCallback(() => {
-    if (
-      circuit.dtcCodes.length === 0 &&
-      !circuit.hasActiveElectricalFault &&
-      !mechanical.hasActiveMechanicalFault &&
-      !ems.hasActiveEmsFault &&
-      disconnectedConnectors.size === 0 &&
-      injectedFaultsSet.size === 0
-    ) {
-      setClearedDtcs(true);
-      return true;
-    }
-    setClearedDtcs(false);
-    return false;
+    const decision = evaluateDtcClearGate({
+      storedDtcCount: circuit.dtcCodes.length,
+      hasElectricalFault: circuit.hasActiveElectricalFault,
+      hasMechanicalFault: mechanical.hasActiveMechanicalFault,
+      hasEmsFault: ems.hasActiveEmsFault,
+      disconnectedConnectorCount: disconnectedConnectors.size,
+      injectedFaultCount: injectedFaultsSet.size,
+    });
+    setClearedDtcs(decision.canClear);
+    return decision.canClear;
   }, [
     circuit.dtcCodes.length,
     circuit.hasActiveElectricalFault,
@@ -1654,6 +1668,10 @@ export const WorkshopEmulator: React.FC = () => {
     : 'en') as 'en' | 'am' | 'om' | 'sid';
 
   useEffect(() => {
+    return subscribeToCustomExercises(() => setCustomExercises(loadCustomExercises()));
+  }, []);
+
+  useEffect(() => {
     if (urlLangParam && ['en', 'am', 'om', 'sid'].includes(urlLangParam) && i18n.language !== urlLangParam) {
       void i18n.changeLanguage(urlLangParam);
     }
@@ -1700,7 +1718,7 @@ export const WorkshopEmulator: React.FC = () => {
             else if (/fuel|injector|ckp|sensor|ecu|ecm/.test(haystack)) suggestedTaskId = 'ems-no-start-fuel';
             else if (/oil|lubrication|filter/.test(haystack)) suggestedTaskId = 'oil-change';
           }
-          if (suggestedTaskId && PRACTICAL_TASKS.some((p) => p.id === suggestedTaskId)) {
+          if (suggestedTaskId && allTasks.some((p) => p.id === suggestedTaskId)) {
             setActiveTaskId(suggestedTaskId);
           }
         }
@@ -1760,6 +1778,10 @@ export const WorkshopEmulator: React.FC = () => {
               </option>
             ))}
           </select>
+
+          <div className="hidden md:block">
+            <LanguageSwitcher tone="dark" />
+          </div>
         </div>
 
         {/* Camera Presets */}
@@ -1826,6 +1848,14 @@ export const WorkshopEmulator: React.FC = () => {
               )}
             </div>
           )}
+
+          <Link
+            to="/instructor/studio"
+            className="flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 whitespace-nowrap"
+          >
+            <GraduationCap className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Instructor Studio</span>
+          </Link>
 
           <button
             type="button"
@@ -2229,6 +2259,7 @@ export const WorkshopEmulator: React.FC = () => {
                     activeTab={rightTab}
                     onTabChange={setRightTab}
                     activeTask={activeTask}
+                    taskList={allTasks}
                     onSelectTask={handleSelectTask}
                     currentStepIndex={currentStepIndex}
                     taskCompleted={taskCompleted}
@@ -2292,6 +2323,7 @@ export const WorkshopEmulator: React.FC = () => {
                   activeTab={rightTab}
                   onTabChange={setRightTab}
                   activeTask={activeTask}
+                  taskList={allTasks}
                   onSelectTask={handleSelectTask}
                   currentStepIndex={currentStepIndex}
                   taskCompleted={taskCompleted}
@@ -2597,6 +2629,7 @@ export const WorkshopEmulator: React.FC = () => {
         onClose={() => setCertModalOpen(false)}
         studentName={profile?.fullName || user?.name || 'Automotive TVET Trainee'}
         progress={progress}
+        tasks={allTasks}
       />
     </div>
   );

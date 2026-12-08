@@ -25,6 +25,11 @@ import {
   WORKSHOP_COMPONENTS,
   WORKSHOP_TOOLS,
 } from '../trades/automotiveData';
+import {
+  localizeComponent,
+  localizeStep,
+  localizeTaskTitle,
+} from '../trades/bilingualContent';
 import type {
   CameraPreset,
   CircuitState,
@@ -119,6 +124,8 @@ interface WorkshopRightPanelProps {
   activeTab: RightPanelTab;
   onTabChange: (tab: RightPanelTab) => void;
   activeTask: PracticalTask;
+  /** Built-in plus instructor-generated tasks. Defaults to the built-in list. */
+  taskList?: PracticalTask[];
   onSelectTask: (taskId: string) => void;
   currentStepIndex: number;
   taskCompleted: boolean;
@@ -163,6 +170,7 @@ export const WorkshopRightPanel: React.FC<WorkshopRightPanelProps> = ({
   activeTab,
   onTabChange,
   activeTask,
+  taskList,
   onSelectTask,
   currentStepIndex,
   taskCompleted,
@@ -213,7 +221,13 @@ export const WorkshopRightPanel: React.FC<WorkshopRightPanelProps> = ({
     setQuizSubmitted(false);
   }, [activeTask.id]);
 
+  const allTasks = taskList && taskList.length > 0 ? taskList : PRACTICAL_TASKS;
   const currentStep = activeTask.steps[currentStepIndex];
+  const displayStep = currentStep ? localizeStep(currentStep, language) : undefined;
+  const displayComponent = selectedComponent
+    ? localizeComponent(selectedComponent, language)
+    : null;
+  const isAmharic = language === 'am';
   const requiredTool = currentStep
     ? WORKSHOP_TOOLS.find((tool) => tool.id === currentStep.requiredToolId)
     : undefined;
@@ -221,9 +235,9 @@ export const WorkshopRightPanel: React.FC<WorkshopRightPanelProps> = ({
     ? WORKSHOP_COMPONENTS[currentStep.targetComponentId]
     : undefined;
 
-  const nextRecommendedTaskId = CHALLENGE_PROGRESSION[activeTask.id] || PRACTICAL_TASKS[0].id;
+  const nextRecommendedTaskId = CHALLENGE_PROGRESSION[activeTask.id] || allTasks[0].id;
   const nextRecommendedTask =
-    PRACTICAL_TASKS.find((tk) => tk.id === nextRecommendedTaskId) || PRACTICAL_TASKS[0];
+    allTasks.find((tk) => tk.id === nextRecommendedTaskId) || allTasks[0];
 
   // Dynamic live-state bay verification quiz question tied to current telemetry & mistakes
   const liveBayQuizQuestion: QuizQuestion = React.useMemo(() => {
@@ -389,13 +403,13 @@ export const WorkshopRightPanel: React.FC<WorkshopRightPanelProps> = ({
                 onChange={(e) => handleTaskChange(e.target.value)}
                 className="w-full rounded-lg border border-slate-700 bg-[#0b1018] px-3 py-2 text-xs font-medium text-white outline-none focus:border-cyan-400"
               >
-                {PRACTICAL_TASKS.map((task) => {
+                {allTasks.map((task) => {
                   const done = progress.completedTaskIds.includes(task.id);
                   return (
                     <option key={task.id} value={task.id}>
                       {done ? '✓ ' : ''}
                       {task.featured ? '★ ' : ''}
-                      {task.title} ({task.difficulty})
+                      {localizeTaskTitle(task, language)} ({task.difficulty})
                     </option>
                   );
                 })}
@@ -475,7 +489,7 @@ export const WorkshopRightPanel: React.FC<WorkshopRightPanelProps> = ({
               <div className="rounded-xl border border-cyan-500/30 bg-[#131c29] p-3.5">
                 <div className="flex items-center justify-between gap-2 text-xs text-cyan-300">
                   <span className="font-semibold">
-                    Step {currentStepIndex + 1}: {currentStep.title}
+                    {isAmharic ? 'ደረጃ' : 'Step'} {currentStepIndex + 1}: {displayStep?.title || currentStep.title}
                   </span>
                   {!challengeMode && (
                     <button
@@ -492,7 +506,7 @@ export const WorkshopRightPanel: React.FC<WorkshopRightPanelProps> = ({
                 <p className="mt-2 text-xs leading-relaxed text-slate-100">
                   {challengeMode
                     ? `Objective: Complete "${currentStep.title}" by selecting the appropriate tool and isolating the target system using live readings and schematics.`
-                    : currentStep.instruction}
+                    : displayStep?.instruction || currentStep.instruction}
                 </p>
 
                 {!challengeMode ? (
@@ -518,7 +532,7 @@ export const WorkshopRightPanel: React.FC<WorkshopRightPanelProps> = ({
 
                 <div className="mt-3 flex items-start gap-2 rounded-lg border border-amber-500/25 bg-amber-500/10 p-2.5 text-xs text-amber-100">
                   <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
-                  <span>{currentStep.safetyNote}</span>
+                  <span>{displayStep?.safetyNote || currentStep.safetyNote}</span>
                 </div>
 
                 <div className="mt-3 flex items-center justify-between gap-2">
@@ -541,7 +555,7 @@ export const WorkshopRightPanel: React.FC<WorkshopRightPanelProps> = ({
 
                 {showHint && (
                   <p className="mt-2 rounded-md bg-slate-900 p-2.5 text-xs text-slate-300">
-                    {currentStep.hint}
+                    {displayStep?.hint || currentStep.hint}
                   </p>
                 )}
               </div>
@@ -620,7 +634,7 @@ export const WorkshopRightPanel: React.FC<WorkshopRightPanelProps> = ({
                     <span className="font-mono text-[11px] tabular-nums">
                       {done ? '✓' : `0${idx + 1}`}
                     </span>
-                    <span className="truncate">{step.title}</span>
+                    <span className="truncate">{localizeStep(step, language).title}</span>
                   </div>
                 );
               })}
@@ -658,10 +672,10 @@ export const WorkshopRightPanel: React.FC<WorkshopRightPanelProps> = ({
                     </span>
                   </div>
                   <h3 className="mt-1 text-base font-bold text-white">
-                    {selectedComponent.name}
+                    {displayComponent?.name || selectedComponent.name}
                   </h3>
                   <p className="mt-2 text-xs leading-relaxed text-slate-300">
-                    {selectedComponent.functionSummary}
+                    {displayComponent?.functionSummary || selectedComponent.functionSummary}
                   </p>
                 </div>
 
@@ -829,16 +843,22 @@ export const WorkshopRightPanel: React.FC<WorkshopRightPanelProps> = ({
                 )}
 
                 <div className="rounded-lg border border-slate-800 bg-[#141c28] p-3 text-xs">
-                  <p className="font-semibold text-white">Practical TVET Explanation</p>
+                  <p className="flex items-center justify-between font-semibold text-white">
+                    <span>Practical TVET Explanation</span>
+                    {isAmharic && <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-bold text-cyan-300">አማርኛ</span>}
+                  </p>
                   <p className="mt-1.5 leading-relaxed text-slate-300">
-                    {selectedComponent.practicalExplanation}
+                    {displayComponent?.practicalExplanation || selectedComponent.practicalExplanation}
                   </p>
                 </div>
 
                 <div className="rounded-lg border border-slate-800 bg-[#141c28] p-3 text-xs">
-                  <p className="font-semibold text-white">Workshop Inspection Guide</p>
+                  <p className="flex items-center justify-between font-semibold text-white">
+                    <span>Workshop Inspection Guide</span>
+                    {isAmharic && <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-bold text-cyan-300">አማርኛ</span>}
+                  </p>
                   <p className="mt-1.5 leading-relaxed text-slate-300">
-                    {selectedComponent.inspectionTips}
+                    {displayComponent?.inspectionTips || selectedComponent.inspectionTips}
                   </p>
                   {selectedComponent.torqueSpec && (
                     <p className="mt-2 font-mono text-cyan-300">
@@ -971,14 +991,14 @@ export const WorkshopRightPanel: React.FC<WorkshopRightPanelProps> = ({
               <div className="flex items-center justify-between">
                 <span className="font-semibold text-white">TVET Workshop Progress</span>
                 <span className="font-mono tabular-nums text-cyan-300">
-                  {progress.completedTaskIds.length}/{PRACTICAL_TASKS.length} Modules
+                  {progress.completedTaskIds.length}/{allTasks.length} Modules
                 </span>
               </div>
               <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-800">
                 <div
                   className="h-full bg-cyan-400 transition-all"
                   style={{
-                    width: `${(progress.completedTaskIds.length / PRACTICAL_TASKS.length) * 100}%`,
+                    width: `${(progress.completedTaskIds.length / allTasks.length) * 100}%`,
                   }}
                 />
               </div>

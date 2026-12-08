@@ -186,6 +186,11 @@ export interface WorkshopComponentMeta {
   removable: boolean;
   cameraPreset: CameraPreset;
   safetyWarning?: string;
+  /** Optional Amharic (አማርኛ) localisation. English is used when omitted. */
+  nameAm?: string;
+  functionSummaryAm?: string;
+  practicalExplanationAm?: string;
+  inspectionTipsAm?: string;
 }
 
 export interface WorkshopToolDef {
@@ -211,6 +216,13 @@ export interface PracticalStep {
   whyItMatters?: string;
   expectedModes?: MultimeterMode[];
   cameraPreset?: CameraPreset;
+  /** Optional Amharic (አማርኛ) localisation. English is used when omitted. */
+  titleAm?: string;
+  instructionAm?: string;
+  hintAm?: string;
+  safetyNoteAm?: string;
+  expectedFeedbackAm?: string;
+  wrongToolFeedbackAm?: string;
 }
 
 export interface MistakeRecord {
