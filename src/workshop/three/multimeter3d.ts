@@ -20,6 +20,7 @@ export interface Multimeter3DAnimationParams {
 
 const MODE_DIAL_ANGLES: Record<MultimeterMode, number> = {
   dc_volts: 0.72,
+  voltage_drop: 0.58,
   ac_volts: 0.44,
   resistance: 0.15,
   continuity: -0.15,

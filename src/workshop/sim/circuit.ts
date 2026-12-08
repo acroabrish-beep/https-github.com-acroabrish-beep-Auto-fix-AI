@@ -1022,6 +1022,44 @@ export function measureCircuitWithMultimeter(params: {
     !circuit.activeFaults.batteryRemoved &&
     (Math.abs(vRed) > 0.5 || Math.abs(vBlack) > 0.5 || absDeltaV > 0.5);
 
+  if (mode === 'voltage_drop') {
+    // Dedicated voltage-drop mode: probes are placed across a cable, switch,
+    // connector or ground path, so the reading is the potential difference
+    // under real load current (mV).
+    const dropMv = Math.round(absDeltaV * 1000);
+    const isGroundPath =
+      redNodeId === 'CHASSIS_GND' ||
+      blackNodeId === 'CHASSIS_GND' ||
+      redNodeId === 'BAT_NEG' ||
+      blackNodeId === 'BAT_NEG';
+    const limitMv = isGroundPath ? 200 : 400;
+    const isolated = circuit.activeFaults.batteryDisconnected;
+    const ok = !isolated && dropMv <= limitMv;
+    return {
+      toolId: 'multimeter',
+      componentId: compId,
+      componentName: compName,
+      modeLabel: 'Voltage Drop (mV)',
+      value: String(dropMv),
+      unit: 'mV DC',
+      specRange: `≤ ${limitMv} mV under load${isGroundPath ? ' (ground path)' : ''}`,
+      status: isolated ? 'warning' : ok ? 'pass' : 'fault',
+      summaryEn: isolated
+        ? 'Circuit isolated: battery negative is disconnected, so no load current can flow.'
+        : ok
+          ? `Acceptable voltage drop (${dropMv} mV ≤ ${limitMv} mV) across this path.`
+          : `Excessive voltage drop (${dropMv} mV > ${limitMv} mV): clean and tighten the connections, or replace the cable/switch/ground.`,
+      summaryAm: isolated
+        ? 'ዑደቱ ተቋርጧል፦ የባትሪው Negative (-) ተነቅሏል፤ ስለዚህ የሚፈስ ጅረት የለም።'
+        : ok
+          ? `ተቀባይነት ያለው የቮልቴጅ መቀነስ (${dropMv} mV ≤ ${limitMv} mV)።`
+          : `ከፍተኛ የቮልቴጅ መቀነስ (${dropMv} mV > ${limitMv} mV)፦ ግንኙነቶቹን ያጽዱ፣ ያጥብቁ ወይም ገመዱን/ስዊችን ይቀይሩ።`,
+      timestamp: now,
+      redNodeId,
+      blackNodeId,
+    };
+  }
+
   if (mode === 'dc_volts') {
     // Voltage drop across a wire/ground/fuse segment vs absolute bus voltage check
     const isNegativeDropCheck =

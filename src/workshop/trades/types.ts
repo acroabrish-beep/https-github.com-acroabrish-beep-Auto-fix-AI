@@ -34,6 +34,7 @@ export type ToolId =
 
 export type MultimeterMode =
   | 'dc_volts'
+  | 'voltage_drop'
   | 'ac_volts'
   | 'resistance'
   | 'continuity'
@@ -88,6 +89,7 @@ export interface MeasurementReading {
 export type CameraPreset =
   | 'exterior'
   | 'engine_bay'
+  | 'wiring'
   | 'interior'
   | 'undercarriage'
   | 'wheel_brake'

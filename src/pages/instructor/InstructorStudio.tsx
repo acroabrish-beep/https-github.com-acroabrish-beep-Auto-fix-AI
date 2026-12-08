@@ -27,6 +27,7 @@ import {
   type WorkshopExercise,
 } from '../../workshop/training/exerciseSchema';
 import type { FaultScenarioId } from '../../workshop/trades/types';
+import { extractPdfTextFromFile } from '../../services/ai/clientPdfExtract';
 
 const SCENARIO_OPTIONS: Array<{ id: FaultScenarioId | ''; label: string }> = [
   { id: '', label: 'Auto-detect from document' },
@@ -80,6 +81,7 @@ export const InstructorStudio: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [previewLang, setPreviewLang] = useState<'en' | 'am'>('en');
   const [published, setPublished] = useState<WorkshopExercise | null>(null);
+  const [extracting, setExtracting] = useState(false);
   const [customExercises, setCustomExercises] = useState<WorkshopExercise[]>(() =>
     loadCustomExercises()
   );
@@ -91,19 +93,36 @@ export const InstructorStudio: React.FC = () => {
   const handleFile = async (file: File | undefined) => {
     if (!file) return;
     setError(null);
+    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
     const isText =
       file.type.startsWith('text/') || /\.(txt|md|markdown)$/i.test(file.name);
-    if (!isText) {
-      setError(
-        'Please upload a plain-text or Markdown file (.txt, .md). PDF files can be exported to text first.'
-      );
+    if (!isPdf && !isText) {
+      setError('Please upload a PDF, plain-text or Markdown file (.pdf, .txt, .md).');
       return;
     }
-    const text = await file.text();
-    setDocumentText(text);
-    setMaterialTitle(file.name.replace(/\.[^.]+$/, ''));
-    setGenerated(null);
-    setPublished(null);
+
+    setExtracting(true);
+    try {
+      const text = isPdf ? await extractPdfTextFromFile(file) : await file.text();
+      if (!text.trim()) {
+        setError(
+          'No readable text was found in this document. If it is a scanned PDF, run OCR or paste the text manually.'
+        );
+        return;
+      }
+      setDocumentText(text);
+      setMaterialTitle(file.name.replace(/\.[^.]+$/, ''));
+      setGenerated(null);
+      setPublished(null);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? `Could not extract text from the document: ${err.message}`
+          : 'Could not extract text from the document.'
+      );
+    } finally {
+      setExtracting(false);
+    }
   };
 
   const handleGenerate = () => {
@@ -197,15 +216,15 @@ export const InstructorStudio: React.FC = () => {
           >
             <Upload className="h-6 w-6 text-cyan-400" />
             <p className="mt-2 text-xs font-semibold text-slate-200">
-              Click to upload .txt or .md
+              {extracting ? 'Extracting document text…' : 'Click to upload .pdf, .txt or .md'}
             </p>
             <p className="mt-1 text-[11px] text-slate-500">
-              The document is parsed locally - no internet connection needed.
+              PDFs and text files are parsed locally - no internet connection needed.
             </p>
             <input
               ref={fileInputRef}
               type="file"
-              accept=".txt,.md,.markdown,text/plain,text/markdown"
+              accept=".pdf,.txt,.md,.markdown,application/pdf,text/plain,text/markdown"
               className="hidden"
               onChange={(event) => void handleFile(event.target.files?.[0])}
             />
@@ -284,7 +303,7 @@ export const InstructorStudio: React.FC = () => {
           <button
             type="button"
             onClick={handleGenerate}
-            disabled={documentText.trim().length < 60}
+            disabled={extracting || documentText.trim().length < 60}
             className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-cyan-500 px-4 py-2.5 text-xs font-bold text-slate-950 hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Sparkles className="h-4 w-4" /> Generate practical exercise

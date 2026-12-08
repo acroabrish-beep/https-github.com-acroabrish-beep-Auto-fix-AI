@@ -38,6 +38,7 @@ interface MeasurementToolPanelProps {
 
 const MULTIMETER_MODES: Array<{ id: MultimeterMode; label: string; short: string }> = [
   { id: 'dc_volts', label: 'DC Volts (20V⎓)', short: 'V⎓' },
+  { id: 'voltage_drop', label: 'Voltage Drop (mV)', short: 'mV' },
   { id: 'ac_volts', label: 'AC Volts (V~)', short: 'V~' },
   { id: 'resistance', label: 'Resistance (Ω)', short: 'Ω' },
   { id: 'continuity', label: 'Continuity (🔊)', short: '🔊' },

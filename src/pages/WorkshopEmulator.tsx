@@ -136,6 +136,7 @@ const TOOL_ICONS: Record<ToolId, React.ElementType> = {
 const CAMERA_PRESET_BUTTONS: Array<{ id: CameraPreset; label: string }> = [
   { id: 'exterior', label: 'Exterior' },
   { id: 'engine_bay', label: 'Engine Bay' },
+  { id: 'wiring', label: 'Wiring & Sensors' },
   { id: 'interior', label: 'Interior' },
   { id: 'undercarriage', label: 'Undercarriage' },
   { id: 'wheel_brake', label: 'Brakes & Wheel' },

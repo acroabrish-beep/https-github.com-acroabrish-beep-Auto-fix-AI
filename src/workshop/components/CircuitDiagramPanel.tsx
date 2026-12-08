@@ -249,6 +249,7 @@ export const CircuitDiagramPanel: React.FC<CircuitDiagramPanelProps> = ({
             className="rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-[11px] text-amber-300 outline-none"
           >
             <option value="dc_volts">V⎓ DC Volts</option>
+            <option value="voltage_drop">mV Voltage Drop</option>
             <option value="ac_volts">V~ AC Volts</option>
             <option value="charging_ripple">mV~ Ripple</option>
             <option value="dc_amps">A⎓ DC Amps</option>

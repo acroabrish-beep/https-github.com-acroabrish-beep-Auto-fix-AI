@@ -65,6 +65,31 @@ interface CameraTargetSpec {
   target: THREE.Vector3;
 }
 
+/** Maps each visible harness loom to the component it feeds. */
+const HARNESS_WIRE_COMPONENTS: Record<string, ComponentId> = {
+  w_neg_ground: 'ground_strap',
+  w_pos_main: 'battery_pos',
+  w_main_fuse: 'main_fuse',
+  w_alt_b_plus: 'alternator',
+  w_ign_switch: 'ignition_switch',
+  w_starter_ctrl: 'starter_relay',
+  w_ecm_power: 'ecm_ecu',
+  w_ecm_5v_trunk: 'ecm_ecu',
+  w_inj_harness: 'fuel_injectors',
+  w_inj_drop_0: 'fuel_injectors',
+  w_inj_drop_1: 'fuel_injectors',
+  w_inj_drop_2: 'fuel_injectors',
+  w_inj_drop_3: 'fuel_injectors',
+  w_ign_coils: 'ignition_coils',
+  w_cmp_hall: 'cmp_sensor',
+  w_maf: 'maf_sensor',
+  w_tps: 'tps_throttle',
+  w_ect: 'ect_sensor',
+  w_ckp_shielded: 'ckp_sensor',
+  w_o2_heated: 'o2_sensor',
+  w_fuel_pump: 'fuel_pump',
+};
+
 const CAMERA_PRESETS: Record<CameraPreset, CameraTargetSpec> = {
   exterior: {
     position: new THREE.Vector3(4.6, 2.55, 4.9),
@@ -73,6 +98,10 @@ const CAMERA_PRESETS: Record<CameraPreset, CameraTargetSpec> = {
   engine_bay: {
     position: new THREE.Vector3(1.55, 2.05, 2.75),
     target: new THREE.Vector3(0, 0.85, 1.38),
+  },
+  wiring: {
+    position: new THREE.Vector3(-0.35, 1.15, 1.55),
+    target: new THREE.Vector3(-0.45, 0.32, 0.1),
   },
   interior: {
     position: new THREE.Vector3(-1.35, 1.52, 0.45),
@@ -1581,6 +1610,14 @@ export class CarWorkshopScene {
     mesh.castShadow = !this.isSoftwareGl;
     parent.add(mesh);
     this.wireHarnessMeshes.set(wireId, { mesh, mat });
+
+    // Make the visible harness loom selectable in the 3D bay: clicking a wire
+    // selects the electrical component it feeds (same inspector & tool flow).
+    const harnessComponent = HARNESS_WIRE_COMPONENTS[wireId];
+    if (harnessComponent) {
+      mesh.userData.componentId = harnessComponent;
+      this.raycastTargets.push(mesh);
+    }
   }
 
   private buildElectricalSystemNodesAndHarness() {

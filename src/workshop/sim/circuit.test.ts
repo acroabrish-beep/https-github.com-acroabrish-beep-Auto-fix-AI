@@ -277,4 +277,40 @@ describe('measureCircuitWithMultimeter — polarity, OL, amps, AC ripple & safet
     expect(Number(acVolts.value)).toBeGreaterThan(0.2);
     expect(acVolts.status).toBe('fault');
   });
+
+  it('measures voltage drop in mV and flags a bad ground under load', () => {
+    const healthy = solveElectricalCircuit({
+      faultScenario: 'healthy',
+      keyState: 'RUN',
+      engineRunning: true,
+      rpm: 900,
+      removedComponents: none(),
+    });
+    const cleanGround = measureCircuitWithMultimeter({
+      circuit: healthy,
+      mode: 'voltage_drop',
+      redNodeId: 'CHASSIS_GND',
+      blackNodeId: 'BAT_NEG',
+    });
+    expect(cleanGround.unit).toBe('mV DC');
+    expect(cleanGround.modeLabel).toBe('Voltage Drop (mV)');
+    expect(Number(cleanGround.value)).toBeLessThanOrEqual(200);
+    expect(cleanGround.status).toBe('pass');
+
+    const badGround = solveElectricalCircuit({
+      faultScenario: 'loose_ground',
+      keyState: 'RUN',
+      engineRunning: true,
+      rpm: 900,
+      removedComponents: none(),
+    });
+    const dirtyGround = measureCircuitWithMultimeter({
+      circuit: badGround,
+      mode: 'voltage_drop',
+      redNodeId: 'CHASSIS_GND',
+      blackNodeId: 'BAT_NEG',
+    });
+    expect(Number(dirtyGround.value)).toBeGreaterThan(200);
+    expect(dirtyGround.status).toBe('fault');
+  });
 });
