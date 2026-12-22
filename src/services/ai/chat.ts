@@ -101,7 +101,7 @@ async function tryServerOrLocalFallback(
           history: options?.history || [],
         }),
       });
-      if (response.ok) {
+      if (response.ok && (response.headers?.get?.('content-type') || '').includes('application/json')) {
         const data = (await response.json()) as { reply?: string };
         if (data.reply?.trim()) {
           return data.reply.trim();

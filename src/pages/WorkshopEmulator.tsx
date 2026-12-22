@@ -1807,6 +1807,13 @@ export const WorkshopEmulator: React.FC = () => {
 
         {/* Right Utility Actions */}
         <div className="flex items-center gap-2">
+          <Link
+            to="/workshop?mode=vitz"
+            className="flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-500/25 whitespace-nowrap"
+          >
+            <span>Vitz 1NR-FE</span>
+          </Link>
+
           <span
             className="hidden xl:inline-flex items-center rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[10px] font-semibold tracking-wide text-amber-200"
             title={t('workshop.sim_disclaimer')}

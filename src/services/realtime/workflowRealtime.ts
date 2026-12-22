@@ -199,6 +199,7 @@ class WorkflowRealtimeManager {
 
   private scheduleReconnect() {
     if (this.reconnectTimer || typeof window === 'undefined') return;
+    if (!this.connected && this.reconnectAttempts >= 2) return;
     const delay = Math.min(1000 * Math.pow(2, this.reconnectAttempts), 15000);
     this.reconnectAttempts += 1;
     this.reconnectTimer = setTimeout(() => {
@@ -219,6 +220,8 @@ class WorkflowRealtimeManager {
 
       const res = await fetch(`/api/workflow/events?${params.toString()}`);
       if (!res.ok) return;
+      const contentType = res.headers?.get?.('content-type') || '';
+      if (!contentType.includes('application/json')) return;
       const data = (await res.json()) as {
         events?: WorkflowEvent[];
         onlineRoles?: Record<string, number>;

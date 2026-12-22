@@ -46,6 +46,74 @@ function sanitizeStr(val: unknown, maxLen = 180): string {
   return val.trim().slice(0, maxLen);
 }
 
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
+const ALLOWED_UPLOAD_EXTENSIONS = new Set(['.pdf', '.txt', '.md', '.csv', '.docx', '.pptx']);
+const ALLOWED_UPLOAD_MIMES = new Set([
+  'application/pdf',
+  'text/plain',
+  'text/markdown',
+  'text/csv',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'application/octet-stream',
+]);
+
+function validateUploadInput(params: {
+  fileName: string;
+  mimeType: string;
+  cleanBase64: string;
+  allowedExtensions?: Set<string>;
+}): { ok: true; buffer: Buffer; normalizedBase64: string; ext: string } | { ok: false; status: number; error: string } {
+  const safeName = path.basename(params.fileName || '');
+  const ext = path.extname(safeName).toLowerCase();
+  const allowed = params.allowedExtensions ?? ALLOWED_UPLOAD_EXTENSIONS;
+
+  if (!ext || !allowed.has(ext)) {
+    return {
+      ok: false,
+      status: 400,
+      error: `Unsupported file type. Allowed formats: ${Array.from(allowed).join(', ')}.`,
+    };
+  }
+
+  const mime = params.mimeType.split(';')[0].trim().toLowerCase();
+  if (mime && !mime.startsWith('text/') && !ALLOWED_UPLOAD_MIMES.has(mime)) {
+    return {
+      ok: false,
+      status: 400,
+      error: `Unsupported MIME type "${mime}". Please upload a valid course document.`,
+    };
+  }
+
+  const normalizedBase64 = params.cleanBase64.replace(/\s+/g, '');
+  if (!normalizedBase64 || normalizedBase64.length % 4 === 1 || !/^[A-Za-z0-9+/]*={0,2}$/.test(normalizedBase64)) {
+    return { ok: false, status: 400, error: 'Invalid base64 file payload.' };
+  }
+
+  const approxBytes = Math.floor((normalizedBase64.length * 3) / 4);
+  if (approxBytes > MAX_UPLOAD_BYTES) {
+    return {
+      ok: false,
+      status: 413,
+      error: 'Uploaded file exceeds the 10 MB size limit.',
+    };
+  }
+
+  const buffer = Buffer.from(normalizedBase64, 'base64');
+  if (buffer.length === 0) {
+    return { ok: false, status: 400, error: 'Uploaded file is empty.' };
+  }
+  if (buffer.length > MAX_UPLOAD_BYTES) {
+    return {
+      ok: false,
+      status: 413,
+      error: 'Uploaded file exceeds the 10 MB size limit.',
+    };
+  }
+
+  return { ok: true, buffer, normalizedBase64, ext };
+}
+
 function normalizeWorkflowEvent(raw: unknown): ServerWorkflowEvent | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
@@ -676,9 +744,10 @@ async function startServer() {
       }
 
       res.json({ reply });
-    } catch (err: any) {
-      const status = Number(err?.status) || 500;
-      const msg = String(err?.message || 'Failed to contact Gemini AI instructor.');
+    } catch (err: unknown) {
+      const errObj = err && typeof err === 'object' ? (err as { status?: unknown; message?: unknown }) : {};
+      const status = Number(errObj.status) || 500;
+      const msg = typeof errObj.message === 'string' ? errObj.message : 'Failed to contact Gemini AI instructor.';
       if (status === 403 || status === 400 || /API_KEY_INVALID|PERMISSION_DENIED/i.test(msg)) {
         res.status(status).json({
           error: 'Gemini API key was rejected. Please verify GEMINI_API_KEY in Settings > Secrets.',
@@ -723,16 +792,20 @@ async function startServer() {
     }
 
     try {
-      const buffer = Buffer.from(cleanBase64, 'base64');
-      const lowerName = fileName.toLowerCase();
+      const validated = validateUploadInput({ fileName, mimeType, cleanBase64 });
+      if (!validated.ok) {
+        res.status(validated.status).json({ error: validated.error });
+        return;
+      }
+      const { buffer, normalizedBase64, ext } = validated;
 
-      if (mimeType.startsWith('text/') || lowerName.endsWith('.txt') || lowerName.endsWith('.md') || lowerName.endsWith('.csv')) {
+      if (mimeType.startsWith('text/') || ext === '.txt' || ext === '.md' || ext === '.csv') {
         const plain = buffer.toString('utf8').replace(/\0/g, '').trim();
         res.json({ success: true, text: plain.slice(0, 40000), method: 'utf8_text' });
         return;
       }
 
-      if (lowerName.endsWith('.docx') || lowerName.endsWith('.pptx') || mimeType.includes('officedocument')) {
+      if (ext === '.docx' || ext === '.pptx' || mimeType.includes('officedocument')) {
         const officeText = extractTextFromDocxBuffer(buffer);
         if (officeText.length > 0) {
           res.json({ success: true, text: officeText, method: 'office_xml' });
@@ -747,7 +820,7 @@ async function startServer() {
       // If PDF appears scanned or uses complex CID font encoding (<80 chars) and Gemini is available, use multimodal PDF extraction
       if (pdfText.length < 80) {
         const ai = getGeminiClient();
-        if (ai && cleanBase64.length < 8_000_000) {
+        if (ai && normalizedBase64.length < 8_000_000) {
           try {
             const response = await ai.models.generateContent({
               model: 'gemini-4-hydrogen',
@@ -755,8 +828,8 @@ async function startServer() {
                 parts: [
                   {
                     inlineData: {
-                      mimeType: mimeType === 'application/pdf' || lowerName.endsWith('.pdf') ? 'application/pdf' : 'application/pdf',
-                      data: cleanBase64,
+                      mimeType: 'application/pdf',
+                      data: normalizedBase64,
                     },
                   },
                   {
@@ -893,6 +966,244 @@ async function startServer() {
     } catch (err) {
       console.warn('[api/ai/diagnose] Gemini diagnostic failed:', err);
       res.status(502).json({ error: 'Gemini diagnostic analysis temporarily unavailable.' });
+    }
+  });
+
+  // --- AutoFix Campus: Page-by-page PDF Extraction ---
+  app.post('/api/campus/extract-pdf', async (req, res) => {
+    const body = (req.body || {}) as {
+      fileName?: string;
+      mimeType?: string;
+      base64?: string;
+      contentText?: string;
+    };
+    const fileName = sanitizeStr(body.fileName, 200);
+    const mimeType = sanitizeStr(body.mimeType, 120).toLowerCase();
+    const rawBase64 = typeof body.base64 === 'string' ? body.base64 : '';
+    const cleanBase64 = rawBase64.includes(',') ? rawBase64.split(',')[1] || '' : rawBase64;
+
+    const splitIntoPages = (fullText: string): Array<{ pageNumber: number; text: string }> => {
+      const normalized = fullText.replace(/\r\n/g, '\n').trim();
+      if (!normalized) return [];
+      if (normalized.includes('\f')) {
+        return normalized
+          .split('\f')
+          .map((t, i) => ({ pageNumber: i + 1, text: t.trim() }))
+          .filter((p) => p.text.length > 0);
+      }
+      const words = normalized.split(/\s+/);
+      const perPage = 450;
+      const pages: Array<{ pageNumber: number; text: string }> = [];
+      for (let i = 0; i < words.length; i += perPage) {
+        const text = words.slice(i, i + perPage).join(' ').trim();
+        if (text) pages.push({ pageNumber: pages.length + 1, text });
+      }
+      return pages;
+    };
+
+    if (typeof body.contentText === 'string' && body.contentText.trim().length > 0) {
+      const pages = splitIntoPages(body.contentText.slice(0, 60000));
+      res.json({ success: true, pages, method: 'plain_text' });
+      return;
+    }
+
+    if (!cleanBase64) {
+      res.status(400).json({ error: 'No file bytes supplied.' });
+      return;
+    }
+
+    try {
+      const validated = validateUploadInput({ fileName, mimeType, cleanBase64 });
+      if (!validated.ok) {
+        res.status(validated.status).json({ error: validated.error });
+        return;
+      }
+      const { buffer, normalizedBase64, ext } = validated;
+      let fullText = '';
+      let method = 'pdf_stream';
+
+      if (mimeType.startsWith('text/') || ext === '.txt' || ext === '.md' || ext === '.csv') {
+        fullText = buffer.toString('utf8').replace(/\0/g, '').trim();
+        method = 'utf8_text';
+      } else if (ext === '.docx' || ext === '.pptx' || mimeType.includes('officedocument')) {
+        fullText = extractTextFromDocxBuffer(buffer);
+        method = 'office_xml';
+      } else {
+        fullText = extractTextFromPdfBuffer(buffer);
+        if (fullText.length < 80) {
+          const ai = getGeminiClient();
+          if (ai && normalizedBase64.length < 8_000_000) {
+            try {
+              const response = await ai.models.generateContent({
+                model: 'gemini-4-hydrogen',
+                contents: {
+                  parts: [
+                    { inlineData: { mimeType: 'application/pdf', data: normalizedBase64 } },
+                    {
+                      text: 'Extract all readable text page by page from this PDF. Separate each page clearly using the form-feed character or marker <<<PAGE_BREAK>>>.',
+                    },
+                  ],
+                },
+                config: { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } },
+              });
+              const extracted = response.text?.trim() || '';
+              if (extracted.length > fullText.length) {
+                fullText = extracted.replace(/<<<PAGE_BREAK>>>/g, '\f');
+                method = 'gemini_pdf';
+              }
+            } catch (gemErr) {
+              console.warn('[campus/extract-pdf] Gemini fallback failed:', gemErr);
+            }
+          }
+        }
+      }
+
+      const pages = splitIntoPages(fullText.slice(0, 60000));
+      res.json({ success: true, pages, method });
+    } catch (err) {
+      console.warn('[campus/extract-pdf] Failed:', err);
+      res.status(400).json({ error: 'Unable to extract pages from uploaded document.' });
+    }
+  });
+
+  // --- AutoFix Campus: Strict RAG Tutor (Amharic + English) ---
+  app.post('/api/campus/rag-answer', async (req, res) => {
+    const body = (req.body || {}) as {
+      question?: string;
+      language?: 'en' | 'am';
+      mode?: 'explain' | 'quiz' | 'guide' | 'why_wrong';
+      lastErrorContext?: string;
+      citations?: Array<{ materialTitle: string; pageNumber: number; excerpt: string }>;
+    };
+
+    const question = sanitizeStr(body.question, 1500);
+    const language = body.language === 'am' ? 'am' : 'en';
+    const rawMode = sanitizeStr(body.mode, 24);
+    const mode: 'explain' | 'quiz' | 'guide' | 'why_wrong' =
+      rawMode === 'quiz' || rawMode === 'guide' || rawMode === 'why_wrong' ? rawMode : 'explain';
+    const lastErrorContext = sanitizeStr(body.lastErrorContext, 600);
+    const citations = Array.isArray(body.citations)
+      ? body.citations.slice(0, 5).map((c) => ({
+          materialTitle: sanitizeStr(c?.materialTitle, 160) || 'Course Material',
+          pageNumber: Math.max(1, Math.min(9999, Math.floor(Number(c?.pageNumber) || 1))),
+          excerpt: sanitizeStr(c?.excerpt, 1200),
+        })).filter((c) => c.excerpt.length > 0)
+      : [];
+
+    if (!question) {
+      res.status(400).json({ error: 'Question is required.' });
+      return;
+    }
+
+    const ai = getGeminiClient();
+    if (!ai || citations.length === 0) {
+      res.status(503).json({
+        code: !ai ? 'GEMINI_KEY_MISSING' : 'NO_CITATIONS',
+        error: 'Falling back to built-in grounded RAG engine.',
+      });
+      return;
+    }
+
+    try {
+      const sourceBlock = citations
+        .map((c, idx) => `[SOURCE ${idx + 1}: ${c.materialTitle}, p.${c.pageNumber}]\n${c.excerpt}`)
+        .join('\n\n');
+
+      const langRule =
+        language === 'am'
+          ? 'Reply in clear, natural Amharic (አማርኛ) while keeping automotive technical terms with English in brackets, e.g., ዘይት ማጣሪያ (Oil Filter).'
+          : 'Reply clearly in English.';
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: `Mode: ${mode}\nStudent Question: ${question}\n${lastErrorContext ? `Last Mistake: ${lastErrorContext}\n` : ''}\n${sourceBlock}`,
+        config: {
+          systemInstruction: [
+            'You are AutoFix Campus AI Tutor.',
+            'STRICT RAG RULE: Answer ONLY using the provided SOURCE excerpts from the student\'s class PDFs.',
+            'Cite every fact using [PDF Title, p.X].',
+            'If the sources do NOT contain the answer, respond strictly with: "Not found in the uploaded material." (or Amharic equivalent if language=am). Do NOT invent facts.',
+            'SAFETY RULE: Refuse unsafe instructions involving high voltage, unsupported jacks, or open fuel/ignition hazards.',
+            langRule,
+          ].join('\n'),
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      });
+
+      const answer = response.text?.trim() || '';
+      if (!answer) {
+        res.status(502).json({ error: 'Empty AI response.' });
+        return;
+      }
+      const notFound = /not found in the (uploaded )?material|አልተገኘም/i.test(answer);
+      res.json({ answer, notFound });
+    } catch (err) {
+      console.warn('[campus/rag-answer] Gemini error:', err);
+      res.status(502).json({ error: 'AI tutor unavailable right now.' });
+    }
+  });
+
+  // --- AutoFix Campus: AI-Suggested Quiz Generator from PDF Chunks ---
+  app.post('/api/campus/suggest-quiz', async (req, res) => {
+    const body = (req.body || {}) as {
+      materialTitle?: string;
+      excerpts?: Array<{ pageNumber: number; text: string }>;
+    };
+    const excerpts = Array.isArray(body.excerpts)
+      ? body.excerpts.slice(0, 6).map((e) => ({
+          pageNumber: Math.max(1, Math.min(9999, Math.floor(Number(e?.pageNumber) || 1))),
+          text: sanitizeStr(e?.text, 700),
+        })).filter((e) => e.text.length > 0)
+      : [];
+    const ai = getGeminiClient();
+    if (!ai || excerpts.length === 0) {
+      res.status(503).json({
+        code: 'GEMINI_KEY_MISSING',
+        error: 'Use built-in quiz draft generator.',
+      });
+      return;
+    }
+
+    try {
+      const materialText = excerpts
+        .map((e) => `[Page ${e.pageNumber}] ${e.text}`)
+        .join('\n\n');
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: `Generate 3 multiple-choice quiz questions strictly from this PDF ("${sanitizeStr(body.materialTitle, 140)}"):\n\n${materialText}`,
+        config: {
+          systemInstruction:
+            'Create strictly grounded automotive quiz questions with 4 options each, an Amharic translation promptAm, correctIndex (0-3), short explanation citing page number, and sourcePage integer.',
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              questions: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    prompt: { type: Type.STRING },
+                    promptAm: { type: Type.STRING },
+                    options: { type: Type.ARRAY, items: { type: Type.STRING } },
+                    correctIndex: { type: Type.NUMBER },
+                    explanation: { type: Type.STRING },
+                    sourcePage: { type: Type.NUMBER },
+                  },
+                  required: ['prompt', 'promptAm', 'options', 'correctIndex', 'explanation', 'sourcePage'],
+                },
+              },
+            },
+            required: ['questions'],
+          },
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      });
+      const parsed = JSON.parse(response.text?.trim() || '{}');
+      res.json(parsed);
+    } catch (err) {
+      console.warn('[campus/suggest-quiz] Gemini error:', err);
+      res.status(502).json({ error: 'Unable to suggest quiz right now.' });
     }
   });
 

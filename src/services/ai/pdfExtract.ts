@@ -59,7 +59,7 @@ async function extractLocallyOrViaServer(materialId: string): Promise<string> {
             base64: fileRes.base64,
           }),
         });
-        if (resp.ok) {
+        if (resp.ok && (resp.headers?.get?.('content-type') || '').includes('application/json')) {
           const parsed = (await resp.json()) as { text?: string };
           if (parsed.text && parsed.text.trim().length > 0) {
             return parsed.text.trim();

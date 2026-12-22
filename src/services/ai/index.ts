@@ -151,7 +151,7 @@ async function tryServerOrLocalDiagnostic(request: DiagnosticRequest): Promise<D
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(request),
       });
-      if (res.ok) {
+      if (res.ok && (res.headers?.get?.('content-type') || '').includes('application/json')) {
         const data = (await res.json()) as Partial<DiagnosticResponse>;
         if (data && typeof data.summary === 'string' && data.summary.trim()) {
           return {

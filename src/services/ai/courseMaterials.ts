@@ -60,7 +60,7 @@ export async function extractFileTextBeforeUpload(file: File): Promise<string> {
         base64,
       }),
     });
-    if (!response.ok) return '';
+    if (!response.ok || !(response.headers?.get?.('content-type') || '').includes('application/json')) return '';
     const parsed = (await response.json()) as { text?: string };
     return typeof parsed.text === 'string' ? parsed.text.trim().slice(0, 40000) : '';
   } catch {

@@ -433,7 +433,7 @@ export const AITutorDrawer: React.FC<AITutorDrawerProps> = ({
           }),
         });
 
-        if (response.ok) {
+        if (response.ok && (response.headers?.get?.('content-type') || '').includes('application/json')) {
           const data = (await response.json()) as { reply?: string };
           if (data.reply) {
             setMessages((prev) => [

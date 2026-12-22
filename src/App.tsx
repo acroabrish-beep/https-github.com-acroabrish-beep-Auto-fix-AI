@@ -40,7 +40,11 @@ import { InstructorStudio } from './pages/instructor/InstructorStudio';
 import { StudentDashboard } from './pages/student/StudentDashboard';
 import { GarageDashboard } from './pages/garage-admin/GarageDashboard';
 import { MechanicDashboard } from './pages/mechanic/MechanicDashboard';
-import { WorkshopEmulator } from './pages/WorkshopEmulator';
+import { WorkshopHub } from './pages/WorkshopHub';
+import { CampusDashboard } from './pages/campus/CampusDashboard';
+import { CampusWorkshop } from './pages/campus/CampusWorkshop';
+import { CampusTutor } from './pages/campus/CampusTutor';
+import { CvtSimulationView } from './workshop/cvt/CvtSimulationView';
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
 
 const LandingPage = () => {
@@ -100,8 +104,14 @@ function App() {
     <Router>
       <Routes>
         <Route path="/" element={<LandingPage />} />
-        <Route path="/workshop" element={<WorkshopEmulator />} />
-        <Route path="/workshop/:taskId" element={<WorkshopEmulator />} />
+        <Route path="/workshop" element={<WorkshopHub />} />
+        <Route path="/workshop/cvt" element={<CvtSimulationView />} />
+        <Route path="/workshop/:taskId" element={<WorkshopHub />} />
+        <Route path="/campus" element={<CampusDashboard />} />
+        <Route path="/campus/workshop" element={<CampusWorkshop />} />
+        <Route path="/campus/workshop/cvt" element={<CvtSimulationView />} />
+        <Route path="/campus/workshop/:taskId" element={<CampusWorkshop />} />
+        <Route path="/campus/tutor" element={<CampusTutor />} />
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
         <Route path="/forgot-password" element={<ForgotPassword />} />
